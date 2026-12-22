@@ -84,12 +84,18 @@ pub struct ThreadSummary {
     pub project_id: String,
     pub title: String,
     pub model: String,
+    #[serde(default = "default_dev_mode")]
+    pub mode: String,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
     #[serde(default)]
     pub message_count: i64,
+}
+
+fn default_dev_mode() -> String {
+    "dev".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -220,6 +226,14 @@ pub struct MissionEvent {
     pub actual_model: Option<String>,
     #[serde(default)]
     pub fallback_used: Option<bool>,
+    #[serde(default)]
+    pub orchestrator_step: Option<Value>,
+    #[serde(default)]
+    pub preview_entry: Option<String>,
+    #[serde(default)]
+    pub html_files: Vec<String>,
+    #[serde(default)]
+    pub preview_bytes: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -275,6 +289,71 @@ pub struct ChatStreamMeta {
 pub struct ChatStreamResult {
     pub content: String,
     pub meta: ChatStreamMeta,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatAssistRequest {
+    pub messages: Vec<ChatMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default = "default_true")]
+    pub stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eco_mode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_paid_override: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_web_search: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChatAssistMeta {
+    #[serde(default)]
+    pub agent: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub requested_model: String,
+    #[serde(default)]
+    pub actual_model: String,
+    #[serde(default)]
+    pub actual_group: String,
+    #[serde(default)]
+    pub fallback_used: bool,
+    #[serde(default)]
+    pub fallback_reason: String,
+    #[serde(default)]
+    pub cost_tier: String,
+    #[serde(default)]
+    pub privacy_tier: String,
+    #[serde(default)]
+    pub secrets_redacted: usize,
+    #[serde(default)]
+    pub web_search_used: bool,
+    #[serde(default)]
+    pub web_query: String,
+    #[serde(default)]
+    pub web_engines: Vec<String>,
+    #[serde(default)]
+    pub web_rate_limited: bool,
+    #[serde(default)]
+    pub web_warning: String,
+    #[serde(default)]
+    pub sources: Vec<Value>,
+    #[serde(default)]
+    pub tools_available: Vec<String>,
+    #[serde(default)]
+    pub write_tools_enabled: bool,
+    #[serde(default)]
+    pub exec_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatAssistResult {
+    pub content: String,
+    pub meta: ChatAssistMeta,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

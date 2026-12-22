@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v0.7.0</title>
+<title>Nova Desktop v0.8.0</title>
 <style>
-  /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : zéro backdrop-filter, zéro blur, zéro @keyframes) */
+  /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
     --chrome:#0d0e11;--canvas:#050608;--elev:#14161b;--elev2:#1a1d24;--hover:#1f232c;
     --border:#1f222a;--border2:#2b2f3a;--text:#eceef2;--sec:#a1a7b3;--muted:#6c7280;
@@ -28,16 +28,20 @@
   .spacer{flex:1}
   .hidden{display:none!important}
 
-  /* Top chrome bar */
-  .topbar{height:42px;display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--chrome);flex-shrink:0}
+  /* Top chrome bar + global Chat / Dev mode switch */
+  .topbar{height:44px;display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--chrome);flex-shrink:0}
   .brand{font-weight:700;font-size:13px;color:var(--text);letter-spacing:.3px;display:inline-flex;align-items:center;gap:6px}
   .brand-spark{color:var(--accent);font-size:14px}
-  .crumb{display:inline-flex;align-items:center;gap:6px;color:var(--sec);font-size:12.5px;margin-left:8px}
+  .mode-switch{display:inline-flex;align-items:center;background:var(--canvas);border:1px solid var(--border2);border-radius:10px;padding:2px;margin-left:8px;gap:2px}
+  .mode-tab{border:none;background:transparent;color:var(--sec);padding:4px 12px;border-radius:8px;font-size:12px;font-weight:600}
+  .mode-tab:hover{color:var(--text);background:var(--elev)}
+  .mode-tab.active{background:var(--elev2);color:var(--text);border:1px solid #353b4a}
+  .crumb{display:inline-flex;align-items:center;gap:6px;color:var(--sec);font-size:12.5px;margin-left:6px}
   .crumb select{background:transparent;border-color:transparent;color:var(--text);font-weight:600;padding:3px 6px}
   .crumb select:hover{background:var(--elev2)}
   .crumb-sep{color:var(--muted)}
 
-  /* Banners (Update, Catalog 404/429 warning, Approve) */
+  /* Banners */
   .banner{padding:6px 14px;display:flex;align-items:center;gap:10px;font-size:12px;border-bottom:1px solid var(--border);flex-shrink:0}
   .banner.update{background:#0f2136;border-bottom-color:#1d4ed8;color:#dbeafe}
   .banner.warn-cat{background:#241908;border-bottom-color:#92400e;color:#fde68a}
@@ -49,7 +53,7 @@
   .new-conv-btn{width:100%;justify-content:flex-start;padding:8px 11px;border-radius:10px;background:var(--elev);border:1px solid var(--border2);font-weight:600}
   .nav-link{width:100%;justify-content:flex-start;padding:6px 9px;border-radius:8px;background:transparent;border:none;color:var(--sec);font-size:12.5px}
   .nav-link:hover{background:var(--elev);color:var(--text)}
-  .side-sec-hdr{font-size:11px;color:var(--muted);padding:6px 8px 2px;display:flex;align-items:center;justify-content:space-between;text-transform:none;letter-spacing:.2px}
+  .side-sec-hdr{font-size:11px;color:var(--muted);padding:6px 8px 2px;display:flex;align-items:center;justify-content:space-between}
   .side-scroll{flex:1;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:2px}
   .side-row{padding:6px 9px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--sec);font-size:12.5px}
   .side-row:hover{background:var(--elev);color:var(--text)}
@@ -58,7 +62,7 @@
   .side-row-meta{font-size:11px;color:var(--muted);flex-shrink:0}
   .side-footer{padding-top:6px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:3px}
 
-  /* Center conversation canvas (rounded deep obsidian inset like screenshot) */
+  /* Center conversation canvas */
   .canvas-wrap{flex:1;min-width:0;min-height:0;background:var(--canvas);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;overflow:hidden;position:relative;contain:layout style}
   .chat-scroll{flex:1;overflow:auto;padding:22px 24px 12px;min-height:0}
   .chat-col{max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
@@ -74,7 +78,17 @@
   pre{margin:0;white-space:pre-wrap;word-break:break-word;font-family:var(--mono);font-size:12px;line-height:1.5}
   .msg-row.user pre{font-family:var(--sans);font-size:13px}
 
-  /* Floating Composer card (exact Antigravity style) */
+  /* Multi-agent orchestrator pipeline pills & Web search sources */
+  .orch-bar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0 0 8px}
+  .orch-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:99px;font-size:11px;font-family:var(--mono);background:var(--elev);border:1px solid var(--border2);color:var(--sec)}
+  .orch-pill.done{border-color:#065f46;color:var(--ok);background:#052e22}
+  .orch-pill.running{border-color:#1d4ed8;color:var(--accent);background:#0f2136}
+  .orch-arrow{color:var(--muted);font-size:11px}
+  .sources-bar{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .source-link{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:8px;background:var(--elev);border:1px solid var(--border2);color:var(--accent);text-decoration:none;font-size:11.5px;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .source-link:hover{background:var(--hover);border-color:#3a3f4d}
+
+  /* Floating Composer card */
   .composer-outer{padding:6px 20px 14px;flex-shrink:0;position:relative}
   .composer-card{max-width:820px;margin:0 auto;background:var(--elev);border:1px solid var(--border2);border-radius:14px;padding:10px 12px 8px;display:flex;flex-direction:column;gap:7px;position:relative}
   .composer-card:focus-within{border-color:#3b4254}
@@ -86,6 +100,7 @@
   .composer-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
   .pill-btn{background:transparent;border:1px solid transparent;border-radius:99px;padding:4px 9px;font-size:12px;color:var(--sec)}
   .pill-btn:hover{background:var(--elev2);color:var(--text);border-color:var(--border2)}
+  .pill-btn.active-pill{background:var(--elev2);border-color:var(--border2);color:var(--text)}
   .pill-btn.eco-on{background:#052e22;border-color:#065f46;color:var(--ok)}
   .pill-btn.eco-off{background:#2d1c06;border-color:#92400e;color:var(--warn)}
   .mode-sel{background:transparent;border:1px solid transparent;border-radius:99px;padding:4px 8px;font-size:12px;color:var(--sec)}
@@ -94,9 +109,9 @@
   .send-circle:hover{background:#fff}
   .stop-circle{width:32px;height:32px;border-radius:99px;padding:0;justify-content:center;background:#dc2626;color:#fff;border:none;font-size:12px}
 
-  /* Floating Popovers: Model Picker + Usage Card (Antigravity signature) */
+  /* Floating Popovers: Advanced Model Picker + Usage Card */
   .popover-stack{position:absolute;bottom:100%;left:0;margin-bottom:8px;display:flex;gap:8px;align-items:flex-end;z-index:60}
-  .pop-card{width:305px;background:var(--elev);border:1px solid var(--border2);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:2px}
+  .pop-card{width:315px;background:var(--elev);border:1px solid var(--border2);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:2px}
   .pop-hdr{display:flex;align-items:center;justify-content:space-between;padding:4px 8px 6px;font-size:12px;color:var(--sec);font-weight:600}
   .pop-sep{height:1px;background:var(--border2);margin:5px 4px}
   .pop-group{font-size:10.5px;color:var(--muted);padding:4px 8px 2px;text-transform:uppercase;letter-spacing:.5px}
@@ -110,22 +125,27 @@
   .tag.free-standard,.tag.paid,.tag.standby_paid,.tag.rate_limited_429,.tag.warn{background:#2d1c06;color:var(--warn)}
   .tag.removed_404,.tag.blocked_floor,.tag.unavailable,.tag.err{background:#3b1114;color:var(--err)}
 
-  /* Usage Popover with lightweight SVG circular progress ring */
   .usage-card{width:275px;background:var(--elev);border:1px solid var(--border2);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px}
   .usage-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
   .usage-lbl{font-size:12px;color:var(--text)}
   .usage-sub{font-size:11px;color:var(--muted)}
   .usage-val{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:12px;font-weight:600}
 
-  /* @file Autocomplete Popover */
   .at-pop{position:absolute;bottom:100%;left:10px;margin-bottom:8px;width:360px;max-height:220px;overflow:auto;background:var(--elev);border:1px solid var(--border2);border-radius:10px;padding:6px;z-index:65}
 
-  /* Collapsible Right Inspector Pane */
-  .inspector{width:390px;min-height:0;background:var(--canvas);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;overflow:hidden;flex-shrink:0;contain:layout style}
-  .tabs{display:flex;gap:2px;padding:6px 8px;background:var(--chrome);border-bottom:1px solid var(--border)}
+  /* Collapsible Right Inspector Pane + Sandboxed Preview */
+  .inspector{width:410px;min-height:0;background:var(--canvas);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;overflow:hidden;flex-shrink:0;contain:layout style}
+  .tabs{display:flex;gap:2px;padding:6px 8px;background:var(--chrome);border-bottom:1px solid var(--border);flex-wrap:wrap}
   .tab{font-size:11.5px;padding:4px 8px;background:transparent;border:1px solid transparent;border-radius:6px;color:var(--muted)}
   .tab.active{background:var(--elev2);border-color:var(--border2);color:var(--text)}
   .scroll{flex:1;overflow:auto;padding:10px;min-height:0}
+  .preview-pane{flex:1;display:flex;flex-direction:column;min-height:0;padding:8px;gap:8px}
+  .preview-bar{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+  .preview-bar select{flex:1;min-width:110px;padding:4px 6px;font-size:12px}
+  .preview-sec-note{font-size:10.5px;font-family:var(--mono);color:var(--ok);background:#052e22;border:1px solid #065f46;border-radius:6px;padding:3px 7px}
+  .preview-stage{flex:1;min-height:0;background:#111318;border:1px solid var(--border2);border-radius:8px;display:flex;justify-content:center;overflow:auto;padding:6px}
+  .preview-frame{width:100%;height:100%;border:none;border-radius:6px;background:#fff}
+  .preview-frame.mobile{width:375px;max-width:100%;border:1px solid #353b4a}
   .card{border:1px solid var(--border);background:var(--elev);border-radius:8px;padding:8px 10px;margin-bottom:8px;contain:content}
   .diff-add{color:var(--ok)} .diff-del{color:var(--err)} .diff-hdr{color:var(--accent);font-weight:700}
   .more-btn{margin-top:6px;font-size:11px;padding:3px 8px}
@@ -149,7 +169,7 @@
 <!-- Modals -->
 <div id="setup-modal" class="modal">
   <div class="modal-box" style="width:450px">
-    <div class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.7.0 — Connexion VPS</div>
+    <div class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.8.0 — Connexion VPS</div>
     <div style="font-size:12px;color:var(--muted)">Profil &amp; token chiffrés dans Windows Credential Manager (aucun secret en clair).</div>
     <select id="cfg-mode">
       <option value="ssh_tunnel">Tunnel SSH intégré (compte restreint nova-tunnel)</option>
@@ -178,7 +198,7 @@
       <span class="brand">📝 NOVA.md — Conventions du projet</span>
       <button id="btn-novamd-gen" class="ok">✨ Générer depuis Repo Map (0 €)</button>
     </div>
-    <div style="font-size:12px;color:var(--muted)">Injecté automatiquement dans chaque chat et mission du projet (filtré `[REDACTED_SECRET]` sur `free-standard`).</div>
+    <div style="font-size:12px;color:var(--muted)">Injecté automatiquement dans chaque mission Dev du projet (filtré [REDACTED_SECRET] sur free-standard).</div>
     <textarea id="novamd-editor"></textarea>
     <div style="display:flex;gap:8px;justify-content:flex-end">
       <span id="novamd-status" style="font-size:11.5px;color:var(--muted);flex:1;align-self:center"></span>
@@ -193,7 +213,7 @@
     <div class="brand">✓ Committer sur le projet actif</div>
     <div id="commit-branch" style="font-size:12px;font-family:var(--mono);color:var(--accent)"></div>
     <div id="commit-files" style="max-height:190px;overflow:auto;display:flex;flex-direction:column;gap:3px"></div>
-    <input id="commit-msg" placeholder="Message de commit (ex: feat: corriger validation formulaire)" />
+    <input id="commit-msg" placeholder="Message de commit (ex: feat: page web avec preview)" />
     <div id="commit-status" style="font-size:11.5px;font-family:var(--mono);color:var(--muted)"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end">
       <button id="btn-commit-confirm" class="ok">✓ Confirmer le commit</button>
@@ -208,19 +228,19 @@
     <div class="card">
       <div style="font-weight:600;margin-bottom:6px">1. Créer un projet Git vide</div>
       <div style="display:flex;gap:6px">
-        <input id="new-proj-name" style="flex:1" placeholder="nom-du-projet (ex: mon-app)" />
+        <input id="new-proj-name" style="flex:1" placeholder="nom-du-projet (ex: mon-site)" />
         <button id="btn-proj-create" class="primary">Créer</button>
       </div>
     </div>
     <div class="card">
       <div style="font-weight:600;margin-bottom:6px">2. Importer des fichiers locaux dans le projet actif</div>
-      <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">Sélectionne un ou plusieurs fichiers texte depuis ton PC (`.env*`, `*.key`, `*.pem` et `.git/` sont bloqués automatiquement).</div>
+      <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">Fichiers texte depuis ton PC (.env*, *.key, *.pem et .git/ bloqués automatiquement).</div>
       <input id="import-files-input" type="file" multiple />
       <div id="import-status" style="font-size:11.5px;font-family:var(--mono);color:var(--muted);margin-top:6px"></div>
     </div>
     <div class="card">
       <div style="font-weight:600;margin-bottom:4px">3. Cloner un dépôt Git distant (isolation réseau)</div>
-      <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">`rust-ui` et `dev-sandbox` restent isolés d'Internet par sécurité. Pour cloner un dépôt externe avec hooks désactivés, lance côté VPS :</div>
+      <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">rust-ui et dev-sandbox restent isolés d'Internet. Côté VPS :</div>
       <pre id="clone-cmd-hint">/usr/local/bin/nova-project-git.sh clone https://github.com/user/repo.git nom-projet</pre>
     </div>
     <div style="display:flex;justify-content:flex-end"><button id="btn-proj-close">Fermer</button></div>
@@ -246,23 +266,33 @@
   </div>
 </div>
 
-<!-- Top Chrome -->
+<!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.7.0</span>
-  <div class="crumb">
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.8.0</span>
+
+  <div class="mode-switch" role="tablist" aria-label="Mode Nova">
+    <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
+    <button id="btn-app-mode-dev" class="mode-tab active" role="tab">🛠 Dev</button>
+  </div>
+
+  <div id="dev-crumb" class="crumb">
     <span class="crumb-sep">/</span>
     <select id="project-select" title="Projet actif"></select>
     <span class="crumb-sep">/</span>
     <span id="crumb-thread" style="color:var(--text)">Nouvelle conversation</span>
   </div>
+  <span id="chat-crumb" class="crumb hidden">
+    <span class="tag free">Nova Chat · Lecture seule · Web gratuit</span>
+  </span>
+
   <span class="spacer"></span>
-  <button id="btn-open-novamd" class="ghost" title="Conventions projet NOVA.md">📝 NOVA.md</button>
-  <button id="btn-open-commit" class="ghost" title="Committer modifications Git">✓ Commit</button>
-  <button id="btn-export-audit" class="ghost" title="Exporter rapport d'audit Markdown sur PC">⬇ Audit .md</button>
+  <button id="btn-open-novamd" class="ghost dev-only" title="Conventions projet NOVA.md">📝 NOVA.md</button>
+  <button id="btn-open-commit" class="ghost dev-only" title="Committer modifications Git">✓ Commit</button>
+  <button id="btn-export-audit" class="ghost dev-only" title="Exporter rapport d'audit Markdown sur PC">⬇ Audit .md</button>
   <button id="btn-open-diag" class="ghost" title="Diagnostic complet 1 clic">🩺 Diag</button>
   <button id="btn-check-update" class="ghost" title="Vérifier les mises à jour signées">↻ MAJ</button>
-  <button id="btn-toggle-inspector" class="ghost" title="Afficher/Masquer panneau Diffs & Terminal">◫</button>
+  <button id="btn-toggle-inspector" class="ghost dev-only" title="Afficher/Masquer inspecteur (Preview / Diffs / Terminal)">◫</button>
 </div>
 
 <div id="update-banner" class="banner update hidden">
@@ -286,15 +316,16 @@
 <div class="shell">
   <aside id="sidebar" class="sidebar">
     <button id="btn-new-thread" class="new-conv-btn">+ Nouvelle discussion</button>
-    <button id="btn-open-project-modal" class="nav-link">📁 Projet / Importer / Clone</button>
-    <button id="btn-repo-map" class="nav-link">🗺 Repo Map</button>
-    <button id="btn-audit" class="nav-link">🛡 Audit Sécurité + WASM</button>
+    <button id="btn-open-project-modal" class="nav-link dev-only">📁 Projet / Importer / Clone</button>
+    <button id="btn-repo-map" class="nav-link dev-only">🗺 Repo Map</button>
+    <button id="btn-audit" class="nav-link dev-only">🛡 Audit Sécurité + WASM</button>
+    <button id="btn-open-preview-side" class="nav-link dev-only">🌐 Ouvrir Preview Web</button>
     <button id="btn-palette" class="nav-link">⌘ Palette (Ctrl+K)</button>
 
-    <div class="side-sec-hdr"><span>Missions</span><button id="btn-reload-missions" class="ghost" style="padding:1px 5px;font-size:11px">↻</button></div>
-    <div id="jobs-list" style="max-height:22%;overflow:auto;display:flex;flex-direction:column;gap:2px"></div>
+    <div class="side-sec-hdr dev-only"><span>Missions</span><button id="btn-reload-missions" class="ghost" style="padding:1px 5px;font-size:11px">↻</button></div>
+    <div id="jobs-list" class="dev-only" style="max-height:22%;overflow:auto;display:flex;flex-direction:column;gap:2px"></div>
 
-    <div class="side-sec-hdr"><span>Discussions</span><span id="threads-count" style="font-size:10px"></span></div>
+    <div class="side-sec-hdr"><span id="threads-sec-title">Discussions Dev</span><span id="threads-count" style="font-size:10px"></span></div>
     <div id="threads-list" class="side-scroll"></div>
 
     <div class="side-footer">
@@ -310,18 +341,26 @@
 
     <div class="composer-outer">
       <div class="composer-card">
-        <!-- @fichier Autocomplete Popover -->
         <div id="at-popover" class="at-pop hidden"></div>
 
-        <!-- Antigravity-style Model Picker + Live Usage Popover Stack -->
+        <!-- Discreet "Avancé" Popover: Manual Model Override + Live Usage SVG Ring -->
         <div id="model-popover-stack" class="popover-stack hidden">
           <div class="pop-card">
             <div class="pop-hdr">
-              <span>Modèles</span>
+              <span>Avancé · Routage &amp; Modèles</span>
               <button id="btn-refresh-models" class="ghost" style="padding:2px 6px;font-size:12px" title="Sonder modèles gratuits (0 €)">↻</button>
             </div>
-            <div id="model-pop-list" style="max-height:310px;overflow:auto;display:flex;flex-direction:column;gap:1px"></div>
+            <div id="btn-model-auto" class="model-row selected">
+              <span class="model-row-l"><span style="color:var(--ok)">✦</span> <span>Automatique (0 € recommandé)</span></span>
+              <span class="model-row-r"><span class="tag free">auto</span><span id="auto-check">✓</span></span>
+            </div>
             <div class="pop-sep"></div>
+            <div id="model-pop-list" style="max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:1px"></div>
+            <div class="pop-sep"></div>
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 6px">
+              <span style="font-size:11.5px;color:var(--sec)">Verrou 0 € strict</span>
+              <button id="btn-eco-toggle" class="pill-btn eco-on">🌱 Éco 0 €</button>
+            </div>
             <div id="btn-toggle-usage-pop" class="model-row">
               <span class="model-row-l">📊 Voir Crédits &amp; Coûts</span>
               <span style="color:var(--muted)">›</span>
@@ -356,21 +395,20 @@
           </div>
         </div>
 
-        <!-- Attached @fichier chips + approx token counter -->
         <div id="ctx-chips-bar" class="chips-bar hidden"></div>
 
-        <textarea id="prompt-in" class="composer-ta" placeholder="Demande à Nova… tape @ pour attacher un fichier précis du projet (Ctrl+Enter pour envoyer)"></textarea>
+        <textarea id="prompt-in" class="composer-ta" placeholder="Demande à Nova Lead (multi-agents gratuits)… tape @ pour cibler un fichier (Ctrl+Enter pour envoyer)"></textarea>
 
         <div class="composer-bar">
-          <button id="btn-attach-at" class="pill-btn" title="Attacher un fichier (@fichier)">+ @</button>
-          <button id="btn-model-picker" class="pill-btn"><span class="brand-spark">✦</span> <span id="model-picker-label">coder-free</span> <span id="model-picker-tags" class="tag free">0€ · zdr</span> ⌄</button>
-          <select id="mode-select" class="mode-sel" title="Mode d'exécution">
+          <button id="btn-attach-at" class="pill-btn dev-only" title="Attacher un fichier (@fichier)">+ @</button>
+          <span id="agent-pill" class="pill-btn active-pill"><span class="brand-spark">✦</span> <span id="agent-pill-text">Nova Lead · Auto 0€</span></span>
+          <select id="dev-exec-mode" class="mode-sel dev-only" title="Autonomie Dev">
             <option value="auto">Auto</option>
             <option value="approve">Approve</option>
             <option value="plan">Plan</option>
-            <option value="chat">Chat</option>
           </select>
-          <button id="btn-eco-toggle" class="pill-btn eco-on" title="Verrou 0 € strict">🌱 Éco 0 €</button>
+          <button id="btn-web-toggle" class="pill-btn chat-only hidden" title="Recherche web gratuite (Bing RSS + Wikipedia + MDN)">🌐 Web: Auto</button>
+          <button id="btn-model-picker" class="pill-btn" title="Réglages avancés : modèle manuel, jokers payants & crédits">⚙ Avancé <span id="model-override-badge" class="tag free">auto</span> ⌄</button>
           <span class="spacer"></span>
           <span id="ctx-counter" style="font-size:11px;font-family:var(--mono);color:var(--muted)"></span>
           <button id="rollback-btn" class="warn hidden" style="font-size:11px;padding:3px 8px">↩ Rollback</button>
@@ -381,15 +419,32 @@
     </div>
   </main>
 
-  <!-- Collapsible Right Inspector -->
-  <section id="inspector" class="inspector">
+  <!-- Collapsible Right Inspector (Dev mode) -->
+  <section id="inspector" class="inspector dev-only">
     <div class="tabs">
+      <button id="tab-btn-preview" class="tab" data-tab="preview">Preview <span id="preview-dot" class="dot ok hidden"></span></button>
       <button class="tab active" data-tab="diffs">Diffs</button>
       <button class="tab" data-tab="term">Terminal</button>
       <button class="tab" data-tab="files">Fichiers</button>
       <button class="tab" data-tab="plugins">Plugins</button>
       <button class="tab" data-tab="costs">Coûts</button>
     </div>
+
+    <!-- Sandboxed Web Preview Tab (srcdoc + sandbox="allow-scripts" WITHOUT allow-same-origin + strict CSP) -->
+    <div id="tab-preview" class="preview-pane hidden">
+      <div class="preview-bar">
+        <select id="preview-entry-select" title="Fichier HTML"></select>
+        <button id="btn-prev-pc" class="active-pill" title="Largeur PC">🖥 PC</button>
+        <button id="btn-prev-mob" title="Largeur Mobile 375 px">📱 375px</button>
+        <button id="btn-prev-refresh" title="Actualiser">↻</button>
+        <button id="btn-prev-browser" title="Ouvrir dans le navigateur (fichier local temporaire)">↗ Navigateur</button>
+      </div>
+      <div id="preview-sec-note" class="preview-sec-note">🔒 Sandbox · origine opaque (sans allow-same-origin) · CSP stricte</div>
+      <div class="preview-stage">
+        <iframe id="preview-frame" class="preview-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Nova Sandboxed Preview"></iframe>
+      </div>
+    </div>
+
     <div id="tab-diffs" class="scroll"></div>
     <div id="tab-term" class="scroll hidden">
       <div style="display:flex;gap:6px;margin-bottom:8px">
@@ -415,7 +470,8 @@
 <!-- Compact Status Bar -->
 <div class="statusbar">
   <span id="sb-conn" class="sb-click">Déconnecté</span>
-  <span id="sb-eco" style="color:var(--ok)">Éco: 0 €</span>
+  <span id="sb-mode" style="color:var(--accent)">Mode: Dev (Nova Lead)</span>
+  <span id="sb-eco" style="color:var(--ok)">Éco: 0 € strict</span>
   <span id="sb-budget" class="sb-click">Crédit: —</span>
   <span id="sb-backup" class="sb-click">Backup: —</span>
   <span class="spacer"></span>
@@ -423,16 +479,21 @@
 </div>
 
 <script>
-// Strict DOM-only renderer + ring buffers + rAF batching (lightweight WebView2, zero XSS, zero backdrop-filter)
+// Strict DOM-only renderer + ring buffers + rAF batching (lightweight WebView2, zero XSS in main DOM)
 const invoke = window.__TAURI__?.core?.invoke;
 const listen = window.__TAURI__?.event?.listen;
 const MAX_CHAT_MSGS = 80, MAX_ACTIVITY_CARDS = 30, MAX_LINES = 500;
 const SENSITIVE_RE = /(?:^|\/)(?:\.env(?:\..+)?|.*\.(?:key|pem|p12|pfx|jks)|id_rsa|id_ed25519|secrets\.json|credentials\.json)$/i;
 
+let appMode = 'dev'; // 'chat' | 'dev'
+let webSearchPref = 'auto'; // 'auto' | 'on' | 'off'
+let manualModelOverride = null; // null => automatic free agent model
 let activeJobId = null, pendingApprovalId = null, activeThreadId = null;
 let chatHistory = [], activeMsg = null, chatBuf = '', missionLines = [];
-let modelStatusMap = {}, orderedModels = [], selectedModel = 'coder-free';
+let activeOrchSteps = [];
+let modelStatusMap = {}, orderedModels = [];
 let ecoMode = true, projectFiles = [], attachedFiles = [], attachedCharsEst = {};
+let lastPreviewBundle = null;
 let rafPending = false;
 
 function el(tag, cls, text){
@@ -489,19 +550,52 @@ function renderBoundedBlock(rawText, isDiff){
   return wrap;
 }
 
+function renderOrchBar(container, steps){
+  container.replaceChildren();
+  container.classList.toggle('hidden', !steps.length);
+  steps.forEach((st, idx) => {
+    if(idx > 0) container.appendChild(el('span', 'orch-arrow', '→'));
+    const cls = 'orch-pill ' + (st.status === 'done' ? 'done' : 'running');
+    const lbl = st.agent + (st.model && st.model !== 'nova-lead' && st.model !== 'rust-tools' ? (' (' + st.model + ')') : '') + (st.status === 'done' ? ' ✓' : ' …');
+    const pill = el('span', cls, lbl);
+    pill.title = (st.actual_model || '') + ' · ' + (st.cost_tier || 'free') + '/' + (st.privacy_tier || 'local') + (st.summary ? (' — ' + st.summary) : '');
+    container.appendChild(pill);
+  });
+}
+
+function renderSourcesBar(container, sources){
+  container.replaceChildren();
+  const valid = (sources || []).filter(s => s && typeof s.url === 'string' && /^https?:\/\//i.test(s.url));
+  container.classList.toggle('hidden', !valid.length);
+  for(const s of valid.slice(0, 6)){
+    const a = document.createElement('a');
+    a.className = 'source-link';
+    a.href = s.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = '🌐 ' + (s.title || s.url);
+    a.title = s.url + (s.snippet ? ('\n' + s.snippet) : '');
+    container.appendChild(a);
+  }
+}
+
 function appendMsg(role, text, metaLabel){
   const isUser = role === 'user';
   const row = el('div', 'msg-row ' + (isUser ? 'user' : 'assistant'));
   const bubble = el('div', 'msg-bubble');
   const metaSpan = el('span', '', metaLabel || '');
+  const orchBar = el('div', 'orch-bar hidden');
+  const sourcesBar = el('div', 'sources-bar hidden');
   if(!isUser){
     const metaBar = el('div', 'msg-meta');
     metaBar.append(el('span', '', '✦ ' + role), metaSpan);
     bubble.appendChild(metaBar);
+    bubble.appendChild(orchBar);
   }
   const pre = el('pre', '', text || '');
   bubble.appendChild(pre);
   if(!isUser){
+    bubble.appendChild(sourcesBar);
     const acts = el('div', 'msg-actions');
     const cpBtn = el('button', '', 'Copier');
     cpBtn.addEventListener('click', () => { if(navigator.clipboard) navigator.clipboard.writeText(pre.textContent || '').catch(() => {}); });
@@ -514,13 +608,70 @@ function appendMsg(role, text, metaLabel){
   while(b.children.length > MAX_CHAT_MSGS) b.removeChild(b.firstChild);
   const sc = document.getElementById('chat-scroll');
   sc.scrollTop = sc.scrollHeight;
-  return { pre, metaSpan };
+  return { pre, metaSpan, orchBar, sourcesBar };
 }
 
 function switchTab(t){
   document.getElementById('inspector').classList.remove('hidden');
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
-  ['diffs','term','files','plugins','costs'].forEach(k => document.getElementById('tab-' + k).classList.toggle('hidden', k !== t));
+  ['preview','diffs','term','files','plugins','costs'].forEach(k => document.getElementById('tab-' + k).classList.toggle('hidden', k !== t));
+  if(t === 'preview'){
+    document.getElementById('preview-dot').classList.add('hidden');
+    if(!lastPreviewBundle) loadPreview();
+  }
+}
+
+function setAppMode(nextMode){
+  appMode = nextMode === 'chat' ? 'chat' : 'dev';
+  const isChat = appMode === 'chat';
+  document.getElementById('btn-app-mode-chat').classList.toggle('active', isChat);
+  document.getElementById('btn-app-mode-dev').classList.toggle('active', !isChat);
+  document.querySelectorAll('.dev-only').forEach(n => n.classList.toggle('hidden', isChat));
+  document.querySelectorAll('.chat-only').forEach(n => n.classList.toggle('hidden', !isChat));
+  document.getElementById('dev-crumb').classList.toggle('hidden', isChat);
+  document.getElementById('chat-crumb').classList.toggle('hidden', !isChat);
+  document.getElementById('threads-sec-title').textContent = isChat ? 'Discussions Chat' : 'Discussions Dev';
+  document.getElementById('btn-new-thread').textContent = isChat ? '+ Nouvelle discussion Chat' : '+ Nouvelle session Dev';
+  document.getElementById('prompt-in').placeholder = isChat
+    ? 'Discute avec Nova Chat (idées, rédaction, prompts, recherche web gratuite, lecture d\'URL)…'
+    : 'Demande à Nova Lead (multi-agents gratuits)… tape @ pour attacher un fichier (Ctrl+Enter pour envoyer)';
+  document.getElementById('sb-mode').textContent = isChat ? 'Mode: Chat (Nova Chat · lecture seule)' : 'Mode: Dev (Nova Lead · multi-agents)';
+  if(isChat){
+    attachedFiles = [];
+    updateContextChips();
+  }
+  activeThreadId = null;
+  chatHistory = [];
+  document.getElementById('chat-box').replaceChildren();
+  updateAgentPillUi();
+  loadThreads();
+}
+
+function updateAgentPillUi(){
+  const lbl = document.getElementById('agent-pill-text');
+  const badge = document.getElementById('model-override-badge');
+  if(appMode === 'chat'){
+    lbl.textContent = manualModelOverride ? ('Nova Chat · ' + manualModelOverride) : 'Nova Chat · Auto 0€';
+  } else {
+    lbl.textContent = manualModelOverride ? ('Nova Lead · ' + manualModelOverride) : 'Nova Lead · Multi-agents 0€';
+  }
+  if(!manualModelOverride){
+    badge.textContent = 'auto';
+    badge.className = 'tag free';
+  } else {
+    const m = modelStatusMap[manualModelOverride];
+    badge.textContent = manualModelOverride;
+    badge.className = 'tag ' + (m && m.cost_tier === 'paid' ? 'paid' : 'free');
+  }
+  document.getElementById('btn-model-auto').classList.toggle('selected', !manualModelOverride);
+  document.getElementById('auto-check').textContent = !manualModelOverride ? '✓' : '';
+}
+
+function updateWebToggleUi(){
+  const btn = document.getElementById('btn-web-toggle');
+  if(webSearchPref === 'auto') btn.textContent = '🌐 Web: Auto';
+  else if(webSearchPref === 'on') btn.textContent = '🌐 Web: Toujours';
+  else btn.textContent = '🌐 Web: Off';
 }
 
 function updateEcoUi(){
@@ -530,17 +681,6 @@ function updateEcoUi(){
   const sb = document.getElementById('sb-eco');
   sb.textContent = ecoMode ? 'Éco: 0 € strict' : 'Éco: OFF (jokers payants)';
   sb.style.color = ecoMode ? 'var(--ok)' : 'var(--warn)';
-}
-
-function updateSelectedModelUi(){
-  const m = modelStatusMap[selectedModel];
-  document.getElementById('model-picker-label').textContent = selectedModel;
-  const tg = document.getElementById('model-picker-tags');
-  if(!m){ tg.textContent = '?'; tg.className = 'tag'; return; }
-  const cost = m.cost_tier === 'free' ? '0€' : 'PAYANT';
-  const priv = m.privacy_tier === 'free-standard' ? 'free-std 🔒' : (m.privacy_tier || 'local');
-  tg.textContent = cost + ' · ' + priv;
-  tg.className = 'tag ' + (m.cost_tier === 'free' ? (m.privacy_tier === 'free-standard' ? 'free-standard' : 'free') : 'paid');
 }
 
 function renderModelPopover(){
@@ -553,7 +693,7 @@ function renderModelPopover(){
     if(!items.length) return;
     list.appendChild(el('div', 'pop-group', title));
     for(const m of items){
-      const row = el('div', 'model-row' + (m.id === selectedModel ? ' selected' : ''));
+      const row = el('div', 'model-row' + (m.id === manualModelOverride ? ' selected' : ''));
       const left = el('div', 'model-row-l');
       const spark = el('span', '', m.cost_tier === 'free' ? '✦' : '⚡');
       spark.style.color = m.cost_tier === 'free' ? 'var(--accent)' : 'var(--warn)';
@@ -564,12 +704,12 @@ function renderModelPopover(){
       if(m.status !== 'active' && m.status !== 'standby_paid'){
         right.append(el('span', 'tag ' + m.status, m.status));
       }
-      if(m.id === selectedModel) right.append(el('span', '', '✓'));
+      if(m.id === manualModelOverride) right.append(el('span', '', '✓'));
       row.title = m.reason || m.actual_model || '';
       row.append(left, right);
       row.addEventListener('click', () => {
-        selectedModel = m.id;
-        updateSelectedModelUi();
+        manualModelOverride = m.id;
+        updateAgentPillUi();
         renderModelPopover();
         document.getElementById('model-popover-stack').classList.add('hidden');
       });
@@ -578,6 +718,50 @@ function renderModelPopover(){
   }
   addSection('Gratuits · 0 € (Éco)', freeItems);
   addSection('Jokers Payants (manuels)', paidItems);
+}
+
+// Sandboxed Web Preview
+async function loadPreview(requestedEntry){
+  if(!invoke) return;
+  const note = document.getElementById('preview-sec-note');
+  const frame = document.getElementById('preview-frame');
+  const sel = document.getElementById('preview-entry-select');
+  try{
+    const d = await invoke('api_project_preview', {projectId: curProj(), entry: requestedEntry || null});
+    lastPreviewBundle = d;
+    sel.replaceChildren();
+    const list = d.html_files || (d.entry ? [d.entry] : []);
+    for(const f of list){
+      const opt = el('option', '', f);
+      opt.value = f;
+      sel.appendChild(opt);
+    }
+    if(d.entry) sel.value = d.entry;
+    // CRITICAL SECURITY: srcdoc inside sandbox="allow-scripts" (NO allow-same-origin) + strict CSP meta tag
+    frame.srcdoc = d.bundled_html || '';
+    const blocked = (d.blocked_external || []).length;
+    note.textContent = '🔒 Sandbox · origine opaque · CSP stricte · ' + d.entry + ' (' + d.bytes + ' o' + (blocked ? (', ' + blocked + ' ext. bloqué') : '') + ')';
+  }catch(_){
+    lastPreviewBundle = null;
+    sel.replaceChildren(el('option', '', 'Aucun fichier HTML'));
+    frame.srcdoc = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\';"></head><body style="background:#0d0e11;color:#a1a7b3;font-family:sans-serif;padding:24px">Aucune page HTML détectée dans ce projet. Demande à Nova Lead en mode Dev de créer une page web !</body></html>';
+    note.textContent = '🔒 Sandbox · origine opaque · aucune page HTML dans ' + curProj();
+  }
+}
+
+async function openPreviewExternally(){
+  if(!lastPreviewBundle || !lastPreviewBundle.bundled_html){
+    await loadPreview();
+  }
+  if(!lastPreviewBundle || !lastPreviewBundle.bundled_html) return;
+  try{
+    const r = await invoke('open_preview_in_browser', {
+      projectId: curProj(),
+      entry: lastPreviewBundle.entry || 'index.html',
+      bundledHtml: lastPreviewBundle.bundled_html
+    });
+    appendMsg('preview', 'Aperçu local ouvert dans ton navigateur (aucun déploiement) : ' + r.path);
+  }catch(e){ appendMsg('preview', 'Erreur ouverture navigateur: ' + String(e)); }
 }
 
 // @fichier chips & counter
@@ -621,6 +805,7 @@ function attachFile(relPath){
 }
 
 function openAtPopover(filterTxt){
+  if(appMode !== 'dev') return;
   const pop = document.getElementById('at-popover');
   pop.replaceChildren();
   const q = String(filterTxt || '').toLowerCase();
@@ -689,18 +874,20 @@ async function loadProjects(){
 }
 async function onProjectChanged(){
   attachedFiles = [];
+  lastPreviewBundle = null;
   updateContextChips();
   await Promise.all([loadTree(), loadThreads()]);
 }
 async function loadThreads(){
   try{
-    const d = await invoke('api_list_threads', {projectId: curProj()});
+    const args = appMode === 'chat' ? {projectId: null, mode: 'chat'} : {projectId: curProj(), mode: 'dev'};
+    const d = await invoke('api_list_threads', args);
     const box = document.getElementById('threads-list');
     box.replaceChildren();
     const list = (d.threads || []).slice(0, 40);
     document.getElementById('threads-count').textContent = String(list.length);
     if(!list.length){
-      box.appendChild(el('div', 'side-row-meta', 'Aucune discussion'));
+      box.appendChild(el('div', 'side-row-meta', appMode === 'chat' ? 'Aucune discussion Chat' : 'Aucune session Dev'));
       return;
     }
     for(const t of list){
@@ -716,7 +903,9 @@ async function newThread(){
   document.getElementById('chat-box').replaceChildren();
   document.getElementById('crumb-thread').textContent = 'Nouvelle conversation';
   try{
-    const r = await invoke('api_create_thread', {projectId: curProj(), title: 'Nouvelle conversation', model: selectedModel});
+    const proj = appMode === 'chat' ? 'general' : curProj();
+    const effModel = manualModelOverride || (appMode === 'chat' ? 'fast-free' : 'coder-free');
+    const r = await invoke('api_create_thread', {projectId: proj, title: appMode === 'chat' ? 'Discussion Chat' : 'Session Dev', model: effModel, mode: appMode});
     activeThreadId = r.thread?.id || null;
     await loadThreads();
   }catch(_){ activeThreadId = null; }
@@ -747,8 +936,7 @@ async function loadModels(forceRefresh){
     return a.id.localeCompare(b.id);
   });
   for(const m of orderedModels) modelStatusMap[m.id] = m;
-  if(!modelStatusMap[selectedModel] && modelStatusMap['coder-free']) selectedModel = 'coder-free';
-  updateSelectedModelUi();
+  updateAgentPillUi();
   renderModelPopover();
 
   const warns = st.catalog_warnings || [];
@@ -794,7 +982,7 @@ async function loadRepoMap(){
 async function runSearch(){
   const q = document.getElementById('rg-q').value.trim(); if(!q) return;
   const d = await invoke('api_workspace_search', {projectId: curProj(), query: q});
-  showFileView(d.output || '');
+  showFileView(d.output || '(aucun résultat)');
 }
 async function runExec(){
   const raw = document.getElementById('exec-in').value.trim(); if(!raw) return;
@@ -990,6 +1178,8 @@ async function runDiagnostic(){
     box.appendChild(el('div', 'card', '🔌 Tunnel SSH : ' + (t.state || 'n/a') + ' | Latence: ' + (d.latency_ms ?? '?') + ' ms | Desktop v' + (d.desktop_version || '?') + ' / Serveur v' + (d.version || '?')));
     const svc = Object.entries(d.services || {}).map(([k, v]) => (v ? '✓ ' : '✕ ') + k).join('  ');
     box.appendChild(el('div', 'card', '🖥 Services : ' + svc));
+    const ws = d.web_search || {};
+    box.appendChild(el('div', 'card', '🌐 Recherche Web : ' + (ws.strategy || 'option_a_rust_tools') + ' (' + (ws.engines || []).join(', ') + ')'));
     const fm = (d.free_models || []).map(m => m.id + ' [' + m.status + ' · ' + m.privacy_tier + ']').join('\n');
     const c1 = el('div', 'card'); c1.append(el('div', 'side-row-meta', 'Modèles gratuits (:free / local)'), el('pre', '', fm || 'aucun')); box.appendChild(c1);
     const oc = d.openrouter_credits || {};
@@ -1009,21 +1199,23 @@ async function runAudit(){
 async function sendPrompt(){
   const ta = document.getElementById('prompt-in');
   const text = ta.value.trim(); if(!text) return;
-  const mode = document.getElementById('mode-select').value;
-  const model = selectedModel || 'coder-free';
-  const minfo = modelStatusMap[model];
+
+  const effModel = manualModelOverride || (appMode === 'chat' ? 'fast-free' : 'coder-free');
+  const minfo = modelStatusMap[effModel];
   if(ecoMode && minfo && minfo.cost_tier === 'paid'){
-    appendMsg('eco-guard', 'Mode Éco (0 €) actif : l\'alias payant "' + model + '" est bloqué. Choisis coder-free / audit-free / fast-free / fast-local, ou clique sur "🌱 Éco 0 €" pour autoriser un joker payant.');
+    appendMsg('eco-guard', 'Mode Éco (0 €) actif : l\'alias payant "' + effModel + '" est bloqué. Passe en "Automatique" ou désactive le verrou Éco dans Avancé.');
     return;
   }
-  const filesToSend = attachedFiles.slice();
+
+  const filesToSend = appMode === 'dev' ? attachedFiles.slice() : [];
   ta.value = '';
   attachedFiles = [];
   updateContextChips();
 
   if(!activeThreadId){
     try{
-      const r = await invoke('api_create_thread', {projectId: curProj(), title: text.slice(0, 60), model});
+      const proj = appMode === 'chat' ? 'general' : curProj();
+      const r = await invoke('api_create_thread', {projectId: proj, title: text.slice(0, 60), model: effModel, mode: appMode});
       activeThreadId = r.thread?.id || null;
       document.getElementById('crumb-thread').textContent = text.slice(0, 42);
     }catch(_){}
@@ -1031,34 +1223,57 @@ async function sendPrompt(){
   appendMsg('user', (filesToSend.length ? (filesToSend.map(f => '@' + f).join(' ') + '\n') : '') + text);
   if(activeThreadId){ invoke('api_add_thread_message', {threadId: activeThreadId, role: 'user', content: text, modelUsed: null, fallbackUsed: false}).catch(() => {}); }
   missionLines = [];
+  activeOrchSteps = [];
 
-  if(mode === 'chat'){
+  if(appMode === 'chat'){
     chatHistory.push({role:'user', content:text});
     chatBuf = '';
-    activeMsg = appendMsg(model, '');
+    activeMsg = appendMsg('Nova Chat', '');
     try{
-      const res = await invoke('api_stream_chat', {req: {model, messages: chatHistory, stream: true, project_id: curProj(), eco_mode: ecoMode, context_files: filesToSend}});
+      const useWeb = webSearchPref === 'on' ? true : (webSearchPref === 'off' ? false : null);
+      const res = await invoke('api_stream_chat_assist', {
+        req: {
+          messages: chatHistory,
+          model: manualModelOverride || null,
+          stream: true,
+          eco_mode: ecoMode,
+          use_web_search: useWeb,
+          project_id: null
+        }
+      });
       const clean = stripThink(res.content || '');
       activeMsg.pre.textContent = clean;
       if(res.meta){
         const parts = [res.meta.fallback_used ? ('⚠ fallback -> ' + res.meta.actual_model) : res.meta.actual_model];
-        parts.push((res.meta.cost_tier || '?') + '/' + (res.meta.privacy_tier || '?'));
-        if(res.meta.nova_md_loaded) parts.push('NOVA.md');
+        parts.push((res.meta.cost_tier || 'free') + '/' + (res.meta.privacy_tier || '?'));
+        if(res.meta.web_search_used) parts.push('🌐 Web (' + (res.meta.web_engines || []).join('+') + ')');
+        if(res.meta.web_warning) parts.push('⚠ ' + res.meta.web_warning);
         if(res.meta.secrets_redacted) parts.push('🔒 ' + res.meta.secrets_redacted + ' secret(s)');
-        if((res.meta.context_files_attached || []).length) parts.push('@' + res.meta.context_files_attached.length);
         activeMsg.metaSpan.textContent = parts.join(' · ');
+        renderSourcesBar(activeMsg.sourcesBar, res.meta.sources || []);
       }
       chatHistory.push({role:'assistant', content:clean});
       if(activeThreadId){
-        invoke('api_add_thread_message', {threadId: activeThreadId, role: 'assistant', content: clean, modelUsed: res.meta?.actual_model || model, fallbackUsed: !!res.meta?.fallback_used}).then(() => loadThreads()).catch(() => {});
+        invoke('api_add_thread_message', {threadId: activeThreadId, role: 'assistant', content: clean, modelUsed: res.meta?.actual_model || effModel, fallbackUsed: !!res.meta?.fallback_used}).then(() => loadThreads()).catch(() => {});
       }
       loadObsAndCosts();
-    }catch(err){ activeMsg.pre.textContent = 'Erreur: ' + String(err); }
+    }catch(err){ activeMsg.pre.textContent = 'Erreur Nova Chat: ' + String(err); }
   } else {
-    activeMsg = appendMsg('nova (' + mode + (ecoMode ? ' · 0€' : ' · payant') + ')', 'Démarrage mission...');
+    const devMode = document.getElementById('dev-exec-mode').value || 'auto';
+    activeMsg = appendMsg('Nova Lead (' + devMode + (ecoMode ? ' · 0€' : ' · payant') + ')', 'Aiguillage multi-agents Nova Lead...');
     document.getElementById('cancel-btn').classList.remove('hidden');
     try{
-      const res = await invoke('api_start_mission', {req: {objective: text, model: 'openai/' + model, project_id: curProj(), mode, max_cycles: 4, eco_mode: ecoMode, context_files: filesToSend}});
+      const res = await invoke('api_start_mission', {
+        req: {
+          objective: text,
+          model: 'openai/' + effModel,
+          project_id: curProj(),
+          mode: devMode,
+          max_cycles: 4,
+          eco_mode: ecoMode,
+          context_files: filesToSend
+        }
+      });
       activeJobId = res.job_id;
       loadMissions();
     }catch(err){
@@ -1103,11 +1318,14 @@ async function installUpdate(){
 }
 
 const COMMANDS = [
+  {label:'Passer en mode 💬 Chat (Nova Chat + Web gratuit)', fn:() => setAppMode('chat')},
+  {label:'Passer en mode 🛠 Dev (Nova Lead multi-agents)', fn:() => setAppMode('dev')},
+  {label:'Ouvrir la Preview Web sandboxée', fn:() => { setAppMode('dev'); switchTab('preview'); loadPreview(); }},
   {label:'Basculer Mode Éco (0 € strict)', fn:() => { ecoMode = !ecoMode; updateEcoUi(); }},
   {label:'Éditer / Générer NOVA.md du projet', fn:() => openNovaMd()},
   {label:'Committer les modifications Git', fn:() => openCommitModal()},
   {label:'Exporter rapport d\'audit (.md)', fn:() => exportAuditMd()},
-  {label:'Diagnostic 1 clic (SSH / Services / Modèles / Backups)', fn:() => runDiagnostic()},
+  {label:'Diagnostic 1 clic (SSH / Services / Modèles / Web / Backups)', fn:() => runDiagnostic()},
   {label:'Nouvelle discussion (Ctrl+N)', fn:() => newThread()},
   {label:'Créer / Importer un projet', fn:() => document.getElementById('project-modal').classList.remove('hidden')},
   {label:'Afficher Repo Map', fn:() => loadRepoMap()},
@@ -1134,7 +1352,34 @@ async function refreshAll(){
   await Promise.all([loadModels(false), loadTree(), loadThreads(), loadMissions(), loadActivity(), loadPlugins(), loadObsAndCosts()]);
 }
 
-// Event bindings (0 inline onclick anywhere)
+// Event bindings (0 inline event attributes)
+document.getElementById('btn-app-mode-chat').addEventListener('click', () => setAppMode('chat'));
+document.getElementById('btn-app-mode-dev').addEventListener('click', () => setAppMode('dev'));
+document.getElementById('btn-web-toggle').addEventListener('click', () => {
+  webSearchPref = webSearchPref === 'auto' ? 'on' : (webSearchPref === 'on' ? 'off' : 'auto');
+  updateWebToggleUi();
+});
+document.getElementById('btn-model-auto').addEventListener('click', () => {
+  manualModelOverride = null;
+  updateAgentPillUi();
+  renderModelPopover();
+  document.getElementById('model-popover-stack').classList.add('hidden');
+});
+document.getElementById('btn-open-preview-side').addEventListener('click', () => { switchTab('preview'); loadPreview(); });
+document.getElementById('preview-entry-select').addEventListener('change', e => loadPreview(e.target.value));
+document.getElementById('btn-prev-pc').addEventListener('click', () => {
+  document.getElementById('preview-frame').classList.remove('mobile');
+  document.getElementById('btn-prev-pc').classList.add('active-pill');
+  document.getElementById('btn-prev-mob').classList.remove('active-pill');
+});
+document.getElementById('btn-prev-mob').addEventListener('click', () => {
+  document.getElementById('preview-frame').classList.add('mobile');
+  document.getElementById('btn-prev-mob').classList.add('active-pill');
+  document.getElementById('btn-prev-pc').classList.remove('active-pill');
+});
+document.getElementById('btn-prev-refresh').addEventListener('click', () => loadPreview(document.getElementById('preview-entry-select').value));
+document.getElementById('btn-prev-browser').addEventListener('click', openPreviewExternally);
+
 document.getElementById('cfg-mode').addEventListener('change', toggleConnMode);
 document.getElementById('btn-connect').addEventListener('click', connectVps);
 document.getElementById('btn-close-setup').addEventListener('click', () => document.getElementById('setup-modal').classList.add('hidden'));
@@ -1190,7 +1435,7 @@ document.getElementById('cancel-btn').addEventListener('click', cancelJob);
 document.getElementById('btn-send').addEventListener('click', sendPrompt);
 document.getElementById('prompt-in').addEventListener('input', e => {
   updateContextChips();
-  const m = e.target.value.match(/@([^\s]*)$/);
+  const m = appMode === 'dev' ? e.target.value.match(/@([^\s]*)$/) : null;
   if(m) openAtPopover(m[1]);
   else document.getElementById('at-popover').classList.add('hidden');
 });
@@ -1201,7 +1446,7 @@ document.getElementById('prompt-in').addEventListener('keydown', e => {
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 document.addEventListener('click', ev => {
   const stack = document.getElementById('model-popover-stack');
-  if(!stack.classList.contains('hidden') && !stack.contains(ev.target) && ev.target.id !== 'btn-model-picker') stack.classList.add('hidden');
+  if(!stack.classList.contains('hidden') && !stack.contains(ev.target) && !ev.target.closest('#btn-model-picker')) stack.classList.add('hidden');
   const atp = document.getElementById('at-popover');
   if(!atp.classList.contains('hidden') && !atp.contains(ev.target) && ev.target.id !== 'btn-attach-at') atp.classList.add('hidden');
 });
@@ -1213,6 +1458,8 @@ window.addEventListener('keydown', e => {
 });
 
 updateEcoUi();
+updateWebToggleUi();
+updateAgentPillUi();
 
 if(listen){
   listen('nova-tunnel-status', ev => {
@@ -1231,10 +1478,11 @@ if(listen){
   listen('nova-chat-meta', ev => {
     const m = ev.payload;
     if(activeMsg && m){
-      const parts = [m.fallback_used ? ('⚠ fallback -> ' + m.actual_model) : m.actual_model, (m.cost_tier || '?') + '/' + (m.privacy_tier || '?')];
-      if(m.nova_md_loaded) parts.push('NOVA.md');
+      const parts = [m.fallback_used ? ('⚠ fallback -> ' + m.actual_model) : m.actual_model, (m.cost_tier || 'free') + '/' + (m.privacy_tier || '?')];
+      if(m.web_search_used) parts.push('🌐 Web');
       if(m.secrets_redacted) parts.push('🔒 ' + m.secrets_redacted + ' secret(s)');
       activeMsg.metaSpan.textContent = parts.join(' · ');
+      if(m.sources) renderSourcesBar(activeMsg.sourcesBar, m.sources);
     }
   });
   listen('nova-mission-event', ev => {
@@ -1246,6 +1494,20 @@ if(listen){
     }
     if(e.type === 'approval_timeout' || e.type === 'approval_resolved'){
       pendingApprovalId = null; document.getElementById('approval-banner').classList.add('hidden');
+    }
+    if(e.type === 'orchestrator_step' && e.orchestrator_step && activeMsg){
+      const step = e.orchestrator_step;
+      const idx = activeOrchSteps.findIndex(x => x.agent === step.agent && x.role === step.role);
+      if(idx >= 0) activeOrchSteps[idx] = step;
+      else activeOrchSteps.push(step);
+      renderOrchBar(activeMsg.orchBar, activeOrchSteps);
+    }
+    if(e.type === 'preview_ready'){
+      document.getElementById('preview-dot').classList.remove('hidden');
+      if(appMode === 'dev'){
+        switchTab('preview');
+        loadPreview(e.preview_entry || null);
+      }
     }
     if(activeMsg){
       for(const l of ('[' + e.type + '] ' + e.message).split('\n')) missionLines.push(l);
