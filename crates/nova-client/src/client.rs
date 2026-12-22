@@ -43,11 +43,11 @@ impl NovaClient {
     pub fn new(cfg: NovaClientConfig) -> Result<Self, NovaError> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
-            .user_agent("Nova-Client/0.7.0")
+            .user_agent("Nova-Client/0.8.0")
             .build()?;
         let stream_http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .user_agent("Nova-Client/0.7.0")
+            .user_agent("Nova-Client/0.8.0")
             .build()?;
         Ok(Self {
             base_url: cfg.base_url.trim_end_matches('/').to_string(),
@@ -173,18 +173,36 @@ impl NovaClient {
 
     // --- Persistent Threads (PostgreSQL) ---
 
-    pub async fn list_threads(&self, project_id: Option<&str>) -> Result<ThreadsListResponse, NovaError> {
-        let path = match project_id {
-            Some(p) if !p.is_empty() => format!("/api/threads?project_id={}", encode_q(p)),
-            _ => "/api/threads".to_string(),
+    pub async fn list_threads(
+        &self,
+        project_id: Option<&str>,
+        mode: Option<&str>,
+    ) -> Result<ThreadsListResponse, NovaError> {
+        let mut qs = Vec::new();
+        if let Some(p) = project_id.filter(|s| !s.trim().is_empty()) {
+            qs.push(format!("project_id={}", encode_q(p)));
+        }
+        if let Some(m) = mode.filter(|s| !s.trim().is_empty()) {
+            qs.push(format!("mode={}", encode_q(m)));
+        }
+        let path = if qs.is_empty() {
+            "/api/threads".to_string()
+        } else {
+            format!("/api/threads?{}", qs.join("&"))
         };
         self.get_json(&path).await
     }
 
-    pub async fn create_thread(&self, project_id: &str, title: &str, model: &str) -> Result<Value, NovaError> {
+    pub async fn create_thread(
+        &self,
+        project_id: &str,
+        title: &str,
+        model: &str,
+        mode: &str,
+    ) -> Result<Value, NovaError> {
         self.post_json(
             "/api/threads",
-            &json!({"project_id": project_id, "title": title, "model": model}),
+            &json!({"project_id": project_id, "title": title, "model": model, "mode": mode}),
         )
         .await
     }
@@ -354,6 +372,110 @@ impl NovaClient {
             .send_with_retry(|| self.http.get(&url).bearer_auth(&self.token).send())
             .await?;
         Ok(resp.text().await?)
+    }
+
+    // --- Free Web Search, Sandboxed Preview & Nova Chat Assist (v0.8.0) ---
+
+    pub async fn web_search(&self, query: &str, max_results: usize) -> Result<Value, NovaError> {
+        self.post_json(
+            "/api/web/search",
+            &json!({"query": query, "max_results": max_results.clamp(1, 8), "lang": "fr"}),
+        )
+        .await
+    }
+
+    pub async fn project_preview(&self, project: &str, entry: Option<&str>) -> Result<Value, NovaError> {
+        let path = match entry.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(e) => format!("/api/projects/{}/preview?entry={}", encode_q(project), encode_q(e)),
+            None => format!("/api/projects/{}/preview", encode_q(project)),
+        };
+        self.get_json(&path).await
+    }
+
+    /// Streams SSE from `/api/chat/assist` (Nova Chat read-only conversational mode with free web search & web_fetch).
+    pub async fn stream_chat_assist<F, M>(
+        &self,
+        req: &ChatAssistRequest,
+        mut cancel_rx: Option<watch::Receiver<bool>>,
+        mut on_meta: M,
+        mut on_delta: F,
+    ) -> Result<ChatAssistResult, NovaError>
+    where
+        F: FnMut(&str) + Send,
+        M: FnMut(&ChatAssistMeta) + Send,
+    {
+        let url = format!("{}/api/chat/assist", self.base_url);
+        let resp = self
+            .stream_http
+            .post(&url)
+            .bearer_auth(&self.token)
+            .json(req)
+            .send()
+            .await?;
+        if resp.status() == StatusCode::UNAUTHORIZED || resp.status() == StatusCode::FORBIDDEN {
+            return Err(NovaError::Unauthorized);
+        }
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(NovaError::Api { status, body });
+        }
+
+        let mut meta = ChatAssistMeta {
+            agent: "Nova Chat".into(),
+            mode: "chat".into(),
+            requested_model: req.model.clone().unwrap_or_else(|| "fast-free".into()),
+            actual_model: String::new(),
+            write_tools_enabled: false,
+            exec_enabled: false,
+            ..Default::default()
+        };
+
+        let mut stream = resp.bytes_stream();
+        let mut buf = String::new();
+        let mut full = String::new();
+
+        loop {
+            let next_chunk = if let Some(rx) = cancel_rx.as_mut() {
+                tokio::select! {
+                    _ = rx.changed() => {
+                        if *rx.borrow() {
+                            return Err(NovaError::Cancelled);
+                        }
+                        continue;
+                    }
+                    c = stream.next() => c
+                }
+            } else {
+                stream.next().await
+            };
+
+            let Some(item) = next_chunk else { break };
+            let bytes = item?;
+            buf.push_str(&String::from_utf8_lossy(&bytes));
+            while let Some(pos) = buf.find('\n') {
+                let line = buf[..pos].trim().to_string();
+                buf.drain(..=pos);
+                let Some(payload) = line.strip_prefix("data: ") else { continue };
+                if payload == "[DONE]" {
+                    return Ok(ChatAssistResult { content: full, meta });
+                }
+                if let Ok(v) = serde_json::from_str::<Value>(payload) {
+                    if let Some(nm) = v.get("nova_meta")
+                        && let Ok(parsed) = serde_json::from_value::<ChatAssistMeta>(nm.clone())
+                    {
+                        meta = parsed;
+                        on_meta(&meta);
+                        continue;
+                    }
+                    if let Some(delta) = v["choices"][0]["delta"]["content"].as_str() {
+                        full.push_str(delta);
+                        on_delta(delta);
+                    }
+                }
+            }
+        }
+        Ok(ChatAssistResult { content: full, meta })
     }
 
     /// Streams SSE chunks from `/api/chat/stream`, returning content + real responding model / fallback metadata.
@@ -638,7 +760,7 @@ mod tests {
         assert_eq!(proj_obs["ok"], true);
 
         let diag = client.diagnostic().await.unwrap();
-        assert_eq!(diag["version"], "0.7.0");
+        assert_eq!(diag["version"], "0.8.0");
         let nmd = client.get_nova_md("default").await.unwrap();
         assert_eq!(nmd["ok"], true);
 
@@ -649,25 +771,38 @@ mod tests {
         let rmap = client.workspace_repo_map("projects").await.unwrap();
         assert!(rmap.ok && rmap.output.contains("Repo Map"));
 
-        // Live persistent PostgreSQL threads CRUD check
-        let created_th = client
-            .create_thread("default", "Test Persistance v0.4", "fast-local")
+        // Live persistent PostgreSQL threads CRUD + chat/dev isolation check
+        let created_dev = client
+            .create_thread("default", "Test Persistance Dev v0.8", "fast-local", "dev")
             .await
             .unwrap();
-        let tid = created_th["thread"]["id"].as_str().unwrap().to_string();
+        let tid_dev = created_dev["thread"]["id"].as_str().unwrap().to_string();
+        assert_eq!(created_dev["thread"]["mode"], "dev");
+        let created_chat = client
+            .create_thread("general", "Test Persistance Chat v0.8", "fast-free", "chat")
+            .await
+            .unwrap();
+        let tid_chat = created_chat["thread"]["id"].as_str().unwrap().to_string();
+        assert_eq!(created_chat["thread"]["mode"], "chat");
         client
-            .add_thread_message(&tid, "user", "Bonjour Nova", None, false)
+            .add_thread_message(&tid_dev, "user", "Bonjour Nova", None, false)
             .await
             .unwrap();
         client
-            .add_thread_message(&tid, "assistant", "Bonjour !", Some("ollama_chat/qwen2.5-3b-lxc"), false)
+            .add_thread_message(&tid_dev, "assistant", "Bonjour !", Some("ollama_chat/qwen2.5-3b-lxc"), false)
             .await
             .unwrap();
-        let detail = client.get_thread(&tid).await.unwrap();
+        let detail = client.get_thread(&tid_dev).await.unwrap();
         assert_eq!(detail.messages.len(), 2);
-        let list = client.list_threads(Some("default")).await.unwrap();
-        assert!(list.threads.iter().any(|t| t.id == tid));
-        client.delete_thread(&tid).await.unwrap();
+        assert_eq!(detail.thread.mode, "dev");
+        let list_chat = client.list_threads(None, Some("chat")).await.unwrap();
+        assert!(list_chat.threads.iter().any(|t| t.id == tid_chat));
+        assert!(!list_chat.threads.iter().any(|t| t.id == tid_dev));
+        let list_dev = client.list_threads(Some("default"), Some("dev")).await.unwrap();
+        assert!(list_dev.threads.iter().any(|t| t.id == tid_dev));
+        assert!(!list_dev.threads.iter().any(|t| t.id == tid_chat));
+        client.delete_thread(&tid_dev).await.unwrap();
+        client.delete_thread(&tid_chat).await.unwrap();
 
         // Live streaming chat with real model / fallback metadata check
         let mut streamed = String::new();

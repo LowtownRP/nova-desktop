@@ -2,7 +2,7 @@ mod ssh_tunnel;
 
 use keyring::Entry;
 use nova_client::{
-    ChatStreamRequest, CreateMissionRequest, NovaClient, NovaClientConfig,
+    ChatAssistRequest, ChatStreamRequest, CreateMissionRequest, NovaClient, NovaClientConfig,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -211,10 +211,14 @@ async fn api_create_project(state: State<'_, DesktopState>, name: String) -> Res
 }
 
 #[tauri::command]
-async fn api_list_threads(state: State<'_, DesktopState>, project_id: Option<String>) -> Result<Value, String> {
+async fn api_list_threads(
+    state: State<'_, DesktopState>,
+    project_id: Option<String>,
+    mode: Option<String>,
+) -> Result<Value, String> {
     let c = current_client(&state).await?;
     let list = c
-        .list_threads(project_id.as_deref())
+        .list_threads(project_id.as_deref(), mode.as_deref())
         .await
         .map_err(|e| e.to_string())?;
     serde_json::to_value(list).map_err(|e| e.to_string())
@@ -226,9 +230,11 @@ async fn api_create_thread(
     project_id: String,
     title: String,
     model: String,
+    mode: Option<String>,
 ) -> Result<Value, String> {
     let c = current_client(&state).await?;
-    c.create_thread(&project_id, &title, &model)
+    let eff_mode = mode.as_deref().unwrap_or("dev");
+    c.create_thread(&project_id, &title, &model, eff_mode)
         .await
         .map_err(|e| e.to_string())
 }
@@ -565,6 +571,101 @@ async fn api_stream_chat(
     serde_json::to_value(res).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn api_stream_chat_assist(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    req: ChatAssistRequest,
+) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    let (tx, rx) = watch::channel(false);
+    *state.stream_cancel.lock().await = Some(tx);
+    let app_meta = app.clone();
+    let app_delta = app.clone();
+    let res = c
+        .stream_chat_assist(
+            &req,
+            Some(rx),
+            move |meta| {
+                let _ = app_meta.emit("nova-chat-meta", meta);
+            },
+            move |delta| {
+                let _ = app_delta.emit("nova-chat-delta", delta);
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    serde_json::to_value(res).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn api_web_search(
+    state: State<'_, DesktopState>,
+    query: String,
+    max_results: Option<usize>,
+) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    c.web_search(&query, max_results.unwrap_or(5))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn api_project_preview(
+    state: State<'_, DesktopState>,
+    project_id: String,
+    entry: Option<String>,
+) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    c.project_preview(&project_id, entry.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_preview_in_browser(
+    project_id: String,
+    entry: String,
+    bundled_html: String,
+) -> Result<Value, String> {
+    if bundled_html.len() > 2 * 1024 * 1024 {
+        return Err("Preview trop volumineuse (> 2 Mo).".into());
+    }
+    let clean = |s: &str| -> String {
+        let out: String = s
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            .take(40)
+            .collect();
+        if out.is_empty() { "preview".into() } else { out }
+    };
+    let dir = std::env::temp_dir().join("nova-preview");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file_path = dir.join(format!("{}_{}.html", clean(&project_id), clean(&entry)));
+    std::fs::write(&file_path, bundled_html.as_bytes()).map_err(|e| e.to_string())?;
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let path_str = file_path.to_string_lossy().to_string();
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path_str])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(&file_path).spawn();
+    }
+
+    Ok(json!({
+        "ok": true,
+        "path": file_path.to_string_lossy().to_string()
+    }))
+}
+
 /// Checks for a signed .exe update directly on public GitHub Releases (`latest.json` configured in tauri.conf.json).
 #[tauri::command]
 async fn check_signed_update(app: AppHandle) -> Result<Value, String> {
@@ -666,6 +767,10 @@ pub fn run() {
             api_approve_mission,
             api_rollback_mission,
             api_stream_chat,
+            api_stream_chat_assist,
+            api_web_search,
+            api_project_preview,
+            open_preview_in_browser,
             check_signed_update,
             install_signed_update
         ])

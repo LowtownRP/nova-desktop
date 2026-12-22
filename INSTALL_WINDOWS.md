@@ -41,7 +41,7 @@ chmod 600 /home/nova-tunnel/.ssh/authorized_keys
 ssh root@<IP_VPS> "grep ^UI_ACCESS_TOKEN= /opt/ai-platform/.env"
 ```
 
-## Étape 3 — Récupérer l'archive propre, pousser sur GitHub public & lancer le build `v0.5.1`
+## Étape 3 — Récupérer l'archive propre, pousser sur GitHub public & lancer le build `v0.8.0`
 
 ```powershell
 $VpsIp      = "<IP_VPS>"
@@ -54,15 +54,15 @@ Remove-Item "C:\Dev\nova-desktop-clean.tar.gz"
 Set-Location "C:\Dev\nova-desktop"
 git init
 git add .
-git commit -m "feat: Nova Desktop v0.5.1"
+git commit -m "feat: Nova Desktop v0.8.0"
 git branch -M main
 git remote add origin $GithubRepo
 git push -u origin main
-git tag v0.5.1
-git push origin v0.5.1
+git tag v0.8.0
+git push origin v0.8.0
 ```
 
-Ouvre ensuite l'onglet **Releases** de ton dépôt GitHub et double-clique sur **`Nova_0.5.1_x64-setup.exe`** (installation utilisateur sans droits admin).
+Ouvre ensuite l'onglet **Releases** de ton dépôt GitHub et double-clique sur **`Nova_0.8.0_x64-setup.exe`** (installation utilisateur sans droits admin). Si une version signée précédente (`v0.5.1` / `v0.6.0` / `v0.7.0`) est déjà installée, ouvre simplement **Nova → ↻ MAJ** (ou **Paramètres → Vérifier les mises à jour**).
 
 ## Étape 4 (Optionnelle) — Activer les mises à jour automatiques signées Ed25519
 
