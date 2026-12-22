@@ -107,6 +107,7 @@ async fn load_saved_connection(state: State<'_, DesktopState>) -> Result<Value, 
 
 #[tauri::command]
 async fn connect_and_save(
+    app: AppHandle,
     state: State<'_, DesktopState>,
     profile: ConnectionProfile,
     token: Option<String>,
@@ -123,17 +124,20 @@ async fn connect_and_save(
         state
             .tunnel
             .clone()
-            .start(SshTunnelConfig {
-                host: profile.ssh_host.clone(),
-                user: if profile.ssh_user.trim().is_empty() {
-                    "nova-tunnel".into()
-                } else {
-                    profile.ssh_user.clone()
+            .start(
+                SshTunnelConfig {
+                    host: profile.ssh_host.clone(),
+                    user: if profile.ssh_user.trim().is_empty() {
+                        "nova-tunnel".into()
+                    } else {
+                        profile.ssh_user.clone()
+                    },
+                    ssh_port: profile.ssh_port,
+                    local_port: profile.local_port,
+                    remote_port: 3000,
                 },
-                ssh_port: profile.ssh_port,
-                local_port: profile.local_port,
-                remote_port: 3000,
-            })
+                Some(app),
+            )
             .await?
     } else {
         state.tunnel.stop().await;
@@ -339,6 +343,17 @@ async fn api_observability(state: State<'_, DesktopState>) -> Result<Value, Stri
 }
 
 #[tauri::command]
+async fn api_observability_projects(state: State<'_, DesktopState>) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    c.observability_projects().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
 async fn api_list_missions(state: State<'_, DesktopState>) -> Result<Value, String> {
     let c = current_client(&state).await?;
     let list = c.list_missions().await.map_err(|e| e.to_string())?;
@@ -526,6 +541,8 @@ pub fn run() {
             api_plugins,
             api_run_plugin,
             api_observability,
+            api_observability_projects,
+            get_app_version,
             api_list_missions,
             api_start_mission,
             api_cancel_mission,
