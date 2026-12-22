@@ -58,6 +58,8 @@ pub struct ModelsStatusResponse {
     #[serde(default)]
     pub floor_triggered: bool,
     #[serde(default)]
+    pub catalog_warnings: Vec<Value>,
+    #[serde(default)]
     pub models: Vec<ModelStatusItem>,
 }
 
@@ -133,6 +135,8 @@ pub struct CreateMissionRequest {
     pub eco_mode: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_paid_override: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_files: Vec<String>,
 }
 
 fn default_cycles() -> u8 {
@@ -236,6 +240,8 @@ pub struct ChatStreamRequest {
     pub eco_mode: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_paid_override: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_files: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -250,11 +256,19 @@ pub struct ChatStreamMeta {
     pub actual_group: String,
     pub fallback_used: bool,
     #[serde(default)]
+    pub fallback_reason: String,
+    #[serde(default)]
     pub cost_tier: String,
     #[serde(default)]
     pub privacy_tier: String,
     #[serde(default)]
     pub secrets_redacted: usize,
+    #[serde(default)]
+    pub nova_md_loaded: bool,
+    #[serde(default)]
+    pub context_files_attached: Vec<String>,
+    #[serde(default)]
+    pub context_files_blocked: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

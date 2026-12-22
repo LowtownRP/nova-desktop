@@ -43,11 +43,11 @@ impl NovaClient {
     pub fn new(cfg: NovaClientConfig) -> Result<Self, NovaError> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
-            .user_agent("Nova-Client/0.6.0")
+            .user_agent("Nova-Client/0.7.0")
             .build()?;
         let stream_http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .user_agent("Nova-Client/0.6.0")
+            .user_agent("Nova-Client/0.7.0")
             .build()?;
         Ok(Self {
             base_url: cfg.base_url.trim_end_matches('/').to_string(),
@@ -111,6 +111,15 @@ impl NovaClient {
         let url = format!("{}{}", self.base_url, path);
         let resp = self
             .send_with_retry(|| self.http.post(&url).bearer_auth(&self.token).json(body).send())
+            .await?;
+        let text = resp.text().await?;
+        Ok(serde_json::from_str(&text)?)
+    }
+
+    async fn put_json<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T, NovaError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .send_with_retry(|| self.http.put(&url).bearer_auth(&self.token).json(body).send())
             .await?;
         let text = resp.text().await?;
         Ok(serde_json::from_str(&text)?)
@@ -285,6 +294,68 @@ impl NovaClient {
         self.get_json("/api/observability/projects").await
     }
 
+    pub async fn diagnostic(&self) -> Result<Value, NovaError> {
+        self.get_json("/api/diagnostic").await
+    }
+
+    // --- NOVA.md, Git Commit, Import & Audit Export ---
+
+    pub async fn get_nova_md(&self, project: &str) -> Result<Value, NovaError> {
+        self.get_json(&format!("/api/projects/{}/nova-md", encode_q(project)))
+            .await
+    }
+
+    pub async fn save_nova_md(&self, project: &str, content: &str) -> Result<Value, NovaError> {
+        self.put_json(
+            &format!("/api/projects/{}/nova-md", encode_q(project)),
+            &json!({"content": content}),
+        )
+        .await
+    }
+
+    pub async fn generate_nova_md(&self, project: &str, save: bool) -> Result<Value, NovaError> {
+        self.post_json(
+            &format!("/api/projects/{}/nova-md/generate", encode_q(project)),
+            &json!({"save": save}),
+        )
+        .await
+    }
+
+    pub async fn git_status(&self, project: &str) -> Result<Value, NovaError> {
+        self.get_json(&format!("/api/projects/{}/git/status", encode_q(project)))
+            .await
+    }
+
+    pub async fn git_commit(
+        &self,
+        project: &str,
+        message: &str,
+        files: &[String],
+        confirm: bool,
+    ) -> Result<Value, NovaError> {
+        self.post_json(
+            &format!("/api/projects/{}/git/commit", encode_q(project)),
+            &json!({"message": message, "files": files, "confirm": confirm}),
+        )
+        .await
+    }
+
+    pub async fn import_project_files(&self, project: &str, files: Value) -> Result<Value, NovaError> {
+        self.post_json(
+            &format!("/api/projects/{}/import", encode_q(project)),
+            &json!({"files": files}),
+        )
+        .await
+    }
+
+    pub async fn export_audit_markdown(&self, project: &str) -> Result<String, NovaError> {
+        let url = format!("{}/api/projects/{}/audit/export", self.base_url, encode_q(project));
+        let resp = self
+            .send_with_retry(|| self.http.get(&url).bearer_auth(&self.token).send())
+            .await?;
+        Ok(resp.text().await?)
+    }
+
     /// Streams SSE chunks from `/api/chat/stream`, returning content + real responding model / fallback metadata.
     pub async fn stream_chat_with_meta<F, M>(
         &self,
@@ -333,6 +404,12 @@ impl NovaClient {
                 .get("x-nova-fallback-used")
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v == "true"),
+            fallback_reason: resp
+                .headers()
+                .get("x-nova-fallback-reason")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string(),
             cost_tier: resp
                 .headers()
                 .get("x-nova-cost-tier")
@@ -351,6 +428,13 @@ impl NovaClient {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(0),
+            nova_md_loaded: resp
+                .headers()
+                .get("x-nova-md-loaded")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v == "true"),
+            context_files_attached: Vec::new(),
+            context_files_blocked: Vec::new(),
         };
 
         let mut stream = resp.bytes_stream();
@@ -553,6 +637,11 @@ mod tests {
         let proj_obs = client.observability_projects().await.unwrap();
         assert_eq!(proj_obs["ok"], true);
 
+        let diag = client.diagnostic().await.unwrap();
+        assert_eq!(diag["version"], "0.7.0");
+        let nmd = client.get_nova_md("default").await.unwrap();
+        assert_eq!(nmd["ok"], true);
+
         let projects = client.projects().await.unwrap();
         assert!(projects.ok);
 
@@ -588,12 +677,13 @@ mod tests {
                     model: "fast-local".into(),
                     messages: vec![ChatMessage {
                         role: "user".into(),
-                        content: "Réponds uniquement OK_NOVA_V06".into(),
+                        content: "Réponds uniquement OK_NOVA_V07".into(),
                     }],
                     stream: true,
                     project_id: Some("default".into()),
                     eco_mode: Some(true),
                     allow_paid_override: None,
+                    context_files: Vec::new(),
                 },
                 None,
                 |_| {},
@@ -607,7 +697,7 @@ mod tests {
         // Live async mission create + SSE stream + immediate cancel
         let created = client
             .create_mission(&CreateMissionRequest {
-                objective: "Test annulation nova-client v0.6".into(),
+                objective: "Test annulation nova-client v0.7".into(),
                 model: Some("openai/fast-local".into()),
                 project_id: "default".into(),
                 mode: "plan".into(),
@@ -615,6 +705,7 @@ mod tests {
                 approval_timeout_secs: Some(30),
                 eco_mode: Some(true),
                 allow_paid_override: None,
+                context_files: Vec::new(),
             })
             .await
             .unwrap();
