@@ -1,0 +1,14 @@
+[package]
+name = "nova-client"
+version = "0.5.1"
+edition = "2024"
+description = "Reusable Rust HTTP + SSE client library for Nova Desktop (Tauri v2) and future ratatui TUI"
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures-util = "0.3"
+thiserror = "2"
+async-trait = "0.1"

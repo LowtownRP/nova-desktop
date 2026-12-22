@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/nova-client",
+    "apps/nova-desktop/src-tauri",
+]
+default-members = [
+    "crates/nova-client",
+]

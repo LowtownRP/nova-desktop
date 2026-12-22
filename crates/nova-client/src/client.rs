@@ -1,0 +1,604 @@
+use crate::types::*;
+use futures_util::StreamExt;
+use reqwest::StatusCode;
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+use thiserror::Error;
+use tokio::sync::watch;
+
+#[derive(Debug, Error)]
+pub enum NovaError {
+    #[error("Erreur réseau HTTP: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("Authentification refusée (HTTP 401/403)")]
+    Unauthorized,
+    #[error("Erreur API HTTP {status}: {body}")]
+    Api { status: u16, body: String },
+    #[error("JSON invalide: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("Opération annulée")]
+    Cancelled,
+    #[error("Non supporté: {0}")]
+    Unsupported(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct NovaClientConfig {
+    pub base_url: String,
+    pub token: String,
+    pub max_retries: u32,
+}
+
+#[derive(Clone)]
+pub struct NovaClient {
+    base_url: String,
+    token: String,
+    max_retries: u32,
+    http: reqwest::Client,
+    stream_http: reqwest::Client,
+}
+
+impl NovaClient {
+    pub fn new(cfg: NovaClientConfig) -> Result<Self, NovaError> {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(45))
+            .user_agent("Nova-Client/0.5.1")
+            .build()?;
+        let stream_http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .user_agent("Nova-Client/0.5.1")
+            .build()?;
+        Ok(Self {
+            base_url: cfg.base_url.trim_end_matches('/').to_string(),
+            token: cfg.token,
+            max_retries: cfg.max_retries.min(5),
+            http,
+            stream_http,
+        })
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    async fn send_with_retry<F, Fut>(&self, mut make_req: F) -> Result<reqwest::Response, NovaError>
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = Result<reqwest::Response, reqwest::Error>>,
+    {
+        let mut attempt = 0u32;
+        loop {
+            match make_req().await {
+                Ok(resp) => {
+                    let st = resp.status();
+                    if st == StatusCode::UNAUTHORIZED || st == StatusCode::FORBIDDEN {
+                        return Err(NovaError::Unauthorized);
+                    }
+                    if (st.is_server_error() || st == StatusCode::TOO_MANY_REQUESTS) && attempt < self.max_retries {
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_millis(300 * u64::from(attempt))).await;
+                        continue;
+                    }
+                    if !st.is_success() {
+                        let body = resp.text().await.unwrap_or_default();
+                        return Err(NovaError::Api {
+                            status: st.as_u16(),
+                            body,
+                        });
+                    }
+                    return Ok(resp);
+                }
+                Err(e) if attempt < self.max_retries && (e.is_connect() || e.is_timeout()) => {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(300 * u64::from(attempt))).await;
+                }
+                Err(e) => return Err(NovaError::Http(e)),
+            }
+        }
+    }
+
+    async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, NovaError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .send_with_retry(|| self.http.get(&url).bearer_auth(&self.token).send())
+            .await?;
+        let text = resp.text().await?;
+        Ok(serde_json::from_str(&text)?)
+    }
+
+    async fn post_json<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T, NovaError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .send_with_retry(|| self.http.post(&url).bearer_auth(&self.token).json(body).send())
+            .await?;
+        let text = resp.text().await?;
+        Ok(serde_json::from_str(&text)?)
+    }
+
+    async fn delete_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, NovaError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .send_with_retry(|| self.http.delete(&url).bearer_auth(&self.token).send())
+            .await?;
+        let text = resp.text().await?;
+        Ok(serde_json::from_str(&text)?)
+    }
+
+    pub async fn health(&self) -> Result<(HealthResponse, u64), NovaError> {
+        let start = Instant::now();
+        let url = format!("{}/health", self.base_url);
+        let resp = self.send_with_retry(|| self.http.get(&url).send()).await?;
+        let data: HealthResponse = serde_json::from_str(&resp.text().await?)?;
+        Ok((data, start.elapsed().as_millis() as u64))
+    }
+
+    pub async fn models(&self) -> Result<ModelsResponse, NovaError> {
+        self.get_json("/api/models").await
+    }
+
+    pub async fn models_status(&self, refresh: bool, probe_all: bool) -> Result<ModelsStatusResponse, NovaError> {
+        let mut qs = Vec::new();
+        if refresh {
+            qs.push("refresh=1");
+        }
+        if probe_all {
+            qs.push("probe=all");
+        }
+        let path = if qs.is_empty() {
+            "/api/models/status".to_string()
+        } else {
+            format!("/api/models/status?{}", qs.join("&"))
+        };
+        self.get_json(&path).await
+    }
+
+    pub async fn projects(&self) -> Result<ProjectsResponse, NovaError> {
+        self.get_json("/api/projects").await
+    }
+
+    pub async fn create_project(&self, name: &str, init_git: bool) -> Result<Value, NovaError> {
+        self.post_json("/api/projects", &json!({"name": name, "init_git": init_git}))
+            .await
+    }
+
+    // --- Persistent Threads (PostgreSQL) ---
+
+    pub async fn list_threads(&self, project_id: Option<&str>) -> Result<ThreadsListResponse, NovaError> {
+        let path = match project_id {
+            Some(p) if !p.is_empty() => format!("/api/threads?project_id={}", encode_q(p)),
+            _ => "/api/threads".to_string(),
+        };
+        self.get_json(&path).await
+    }
+
+    pub async fn create_thread(&self, project_id: &str, title: &str, model: &str) -> Result<Value, NovaError> {
+        self.post_json(
+            "/api/threads",
+            &json!({"project_id": project_id, "title": title, "model": model}),
+        )
+        .await
+    }
+
+    pub async fn get_thread(&self, thread_id: &str) -> Result<ThreadDetailResponse, NovaError> {
+        self.get_json(&format!("/api/threads/{thread_id}")).await
+    }
+
+    pub async fn delete_thread(&self, thread_id: &str) -> Result<Value, NovaError> {
+        self.delete_json(&format!("/api/threads/{thread_id}")).await
+    }
+
+    pub async fn add_thread_message(
+        &self,
+        thread_id: &str,
+        role: &str,
+        content: &str,
+        model_used: Option<&str>,
+        fallback_used: bool,
+    ) -> Result<Value, NovaError> {
+        self.post_json(
+            &format!("/api/threads/{thread_id}/messages"),
+            &json!({
+                "role": role,
+                "content": content,
+                "model_used": model_used,
+                "fallback_used": fallback_used
+            }),
+        )
+        .await
+    }
+
+    // --- Missions & Workspace ---
+
+    pub async fn list_missions(&self) -> Result<MissionsListResponse, NovaError> {
+        self.get_json("/api/missions").await
+    }
+
+    pub async fn create_mission(&self, req: &CreateMissionRequest) -> Result<CreateMissionResponse, NovaError> {
+        let body = serde_json::to_value(req)?;
+        self.post_json("/api/missions", &body).await
+    }
+
+    pub async fn get_mission(&self, job_id: &str) -> Result<Value, NovaError> {
+        self.get_json(&format!("/api/missions/{job_id}")).await
+    }
+
+    pub async fn cancel_mission(&self, job_id: &str) -> Result<Value, NovaError> {
+        self.post_json(&format!("/api/missions/{job_id}/cancel"), &json!({}))
+            .await
+    }
+
+    pub async fn approve_mission(&self, job_id: &str, approval_id: &str, approved: bool) -> Result<Value, NovaError> {
+        self.post_json(
+            &format!("/api/missions/{job_id}/approve"),
+            &json!({"approval_id": approval_id, "approved": approved}),
+        )
+        .await
+    }
+
+    pub async fn rollback_mission(&self, job_id: &str) -> Result<Value, NovaError> {
+        self.post_json(&format!("/api/missions/{job_id}/rollback"), &json!({}))
+            .await
+    }
+
+    pub async fn workspace_tree(&self, path: &str) -> Result<ToolOutput, NovaError> {
+        self.get_json(&format!("/api/workspace/tree?path={}", encode_q(path)))
+            .await
+    }
+
+    pub async fn workspace_repo_map(&self, path: &str) -> Result<ToolOutput, NovaError> {
+        self.get_json(&format!("/api/workspace/repo_map?path={}", encode_q(path)))
+            .await
+    }
+
+    pub async fn workspace_file(&self, path: &str) -> Result<ToolOutput, NovaError> {
+        self.get_json(&format!("/api/workspace/file?path={}", encode_q(path)))
+            .await
+    }
+
+    pub async fn workspace_search(&self, payload: Value) -> Result<ToolOutput, NovaError> {
+        self.post_json("/api/workspace/search", &payload).await
+    }
+
+    pub async fn workspace_exec(&self, payload: Value) -> Result<ToolOutput, NovaError> {
+        self.post_json("/api/workspace/exec", &payload).await
+    }
+
+    pub async fn activity(&self, limit: usize) -> Result<Value, NovaError> {
+        self.get_json(&format!("/api/activity?limit={limit}")).await
+    }
+
+    pub async fn plugins(&self) -> Result<Value, NovaError> {
+        self.get_json("/api/plugins").await
+    }
+
+    pub async fn run_plugin(&self, name: &str, path: &str) -> Result<ToolOutput, NovaError> {
+        self.post_json(&format!("/api/plugins/{name}"), &json!({"path": path}))
+            .await
+    }
+
+    pub async fn observability(&self) -> Result<Value, NovaError> {
+        self.get_json("/api/observability").await
+    }
+
+    /// Streams SSE chunks from `/api/chat/stream`, returning content + real responding model / fallback metadata.
+    pub async fn stream_chat_with_meta<F, M>(
+        &self,
+        req: &ChatStreamRequest,
+        mut cancel_rx: Option<watch::Receiver<bool>>,
+        mut on_meta: M,
+        mut on_delta: F,
+    ) -> Result<ChatStreamResult, NovaError>
+    where
+        F: FnMut(&str) + Send,
+        M: FnMut(&ChatStreamMeta) + Send,
+    {
+        let url = format!("{}/api/chat/stream", self.base_url);
+        let resp = self
+            .stream_http
+            .post(&url)
+            .bearer_auth(&self.token)
+            .json(req)
+            .send()
+            .await?;
+        if resp.status() == StatusCode::UNAUTHORIZED || resp.status() == StatusCode::FORBIDDEN {
+            return Err(NovaError::Unauthorized);
+        }
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(NovaError::Api { status, body });
+        }
+
+        let mut meta = ChatStreamMeta {
+            requested_model: resp
+                .headers()
+                .get("x-nova-requested-model")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or(&req.model)
+                .to_string(),
+            actual_model: resp
+                .headers()
+                .get("x-nova-actual-model")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or(&req.model)
+                .to_string(),
+            actual_group: String::new(),
+            fallback_used: resp
+                .headers()
+                .get("x-nova-fallback-used")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v == "true"),
+        };
+
+        let mut stream = resp.bytes_stream();
+        let mut buf = String::new();
+        let mut full = String::new();
+
+        loop {
+            let next_chunk = if let Some(rx) = cancel_rx.as_mut() {
+                tokio::select! {
+                    _ = rx.changed() => {
+                        if *rx.borrow() {
+                            return Err(NovaError::Cancelled);
+                        }
+                        continue;
+                    }
+                    c = stream.next() => c
+                }
+            } else {
+                stream.next().await
+            };
+
+            let Some(item) = next_chunk else { break };
+            let bytes = item?;
+            buf.push_str(&String::from_utf8_lossy(&bytes));
+            while let Some(pos) = buf.find('\n') {
+                let line = buf[..pos].trim().to_string();
+                buf.drain(..=pos);
+                let Some(payload) = line.strip_prefix("data: ") else { continue };
+                if payload == "[DONE]" {
+                    return Ok(ChatStreamResult { content: full, meta });
+                }
+                if let Ok(v) = serde_json::from_str::<Value>(payload) {
+                    if let Some(nm) = v.get("nova_meta")
+                        && let Ok(parsed) = serde_json::from_value::<ChatStreamMeta>(nm.clone())
+                    {
+                        meta = parsed;
+                        on_meta(&meta);
+                        continue;
+                    }
+                    if let Some(delta) = v["choices"][0]["delta"]["content"].as_str() {
+                        full.push_str(delta);
+                        on_delta(delta);
+                    }
+                }
+            }
+        }
+        Ok(ChatStreamResult { content: full, meta })
+    }
+
+    pub async fn stream_chat<F>(
+        &self,
+        req: &ChatStreamRequest,
+        cancel_rx: Option<watch::Receiver<bool>>,
+        on_delta: F,
+    ) -> Result<String, NovaError>
+    where
+        F: FnMut(&str) + Send,
+    {
+        let res = self.stream_chat_with_meta(req, cancel_rx, |_| {}, on_delta).await?;
+        Ok(res.content)
+    }
+
+    /// Streams mission SSE events with automatic reconnect until a terminal status or cancellation.
+    pub async fn stream_mission_events<F>(
+        &self,
+        job_id: &str,
+        mut cancel_rx: Option<watch::Receiver<bool>>,
+        mut on_event: F,
+    ) -> Result<(), NovaError>
+    where
+        F: FnMut(MissionEvent) + Send,
+    {
+        let url = format!("{}/api/missions/{job_id}/events", self.base_url);
+        let mut reconnects = 0u32;
+
+        loop {
+            let resp = match self.stream_http.get(&url).bearer_auth(&self.token).send().await {
+                Ok(r) => r,
+                Err(e) if reconnects < self.max_retries => {
+                    reconnects += 1;
+                    tokio::time::sleep(Duration::from_millis(500 * u64::from(reconnects))).await;
+                    let _ = e;
+                    continue;
+                }
+                Err(e) => return Err(NovaError::Http(e)),
+            };
+
+            if resp.status() == StatusCode::UNAUTHORIZED {
+                return Err(NovaError::Unauthorized);
+            }
+            if !resp.status().is_success() {
+                return Err(NovaError::Api {
+                    status: resp.status().as_u16(),
+                    body: resp.text().await.unwrap_or_default(),
+                });
+            }
+
+            let mut stream = resp.bytes_stream();
+            let mut buf = String::new();
+            let mut finished = false;
+
+            loop {
+                let next_chunk = if let Some(rx) = cancel_rx.as_mut() {
+                    tokio::select! {
+                        _ = rx.changed() => {
+                            if *rx.borrow() {
+                                return Err(NovaError::Cancelled);
+                            }
+                            continue;
+                        }
+                        c = stream.next() => c
+                    }
+                } else {
+                    stream.next().await
+                };
+                let Some(item) = next_chunk else {
+                    break;
+                };
+                let Ok(bytes) = item else {
+                    break;
+                };
+                buf.push_str(&String::from_utf8_lossy(&bytes));
+                while let Some(pos) = buf.find('\n') {
+                    let line = buf[..pos].trim().to_string();
+                    buf.drain(..=pos);
+                    let Some(data) = line.strip_prefix("data: ") else { continue };
+                    if let Ok(ev) = serde_json::from_str::<MissionEvent>(data) {
+                        let done = matches!(ev.status.as_str(), "completed" | "failed" | "cancelled");
+                        on_event(ev);
+                        if done {
+                            finished = true;
+                        }
+                    }
+                }
+                if finished {
+                    return Ok(());
+                }
+            }
+
+            if finished || reconnects >= self.max_retries {
+                return Ok(());
+            }
+            reconnects += 1;
+            tokio::time::sleep(Duration::from_millis(700)).await;
+        }
+    }
+}
+
+fn encode_q(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::WorkspaceBackend;
+
+    #[test]
+    fn test_query_encoding_and_local_v1_guard() {
+        assert_eq!(encode_q("projects/demo/a b.py"), "projects/demo/a%20b.py");
+        let local = crate::LocalWorkspaceBackend::new_disabled_v1("C:\\dev");
+        assert_eq!(local.mode(), crate::WorkspaceMode::LocalPcReadOnlyPreview);
+        assert!(local.require_explicit_approval);
+    }
+
+    #[tokio::test]
+    async fn test_live_vps_integration_if_configured() {
+        let Ok(base_url) = std::env::var("NOVA_LIVE_TEST_URL") else {
+            return;
+        };
+        let token = std::env::var("NOVA_LIVE_TEST_TOKEN").expect("NOVA_LIVE_TEST_TOKEN required");
+        let client = NovaClient::new(NovaClientConfig {
+            base_url,
+            token,
+            max_retries: 2,
+        })
+        .unwrap();
+
+        let (health, ms) = client.health().await.unwrap();
+        assert!(health.ok, "health ok (latency={}ms)", ms);
+
+        let models = client.models().await.unwrap();
+        assert!(models.data.iter().any(|m| m.id == "fast-local"));
+        assert!(models.data.iter().any(|m| m.id == "coder-open"));
+        assert!(models.data.iter().any(|m| m.id == "audit-open"));
+
+        let st = client.models_status(false, false).await.unwrap();
+        assert!(st.ok && !st.models.is_empty());
+
+        let projects = client.projects().await.unwrap();
+        assert!(projects.ok);
+
+        // Live repo_map check
+        let rmap = client.workspace_repo_map("projects").await.unwrap();
+        assert!(rmap.ok && rmap.output.contains("Repo Map"));
+
+        // Live persistent PostgreSQL threads CRUD check
+        let created_th = client
+            .create_thread("default", "Test Persistance v0.4", "fast-local")
+            .await
+            .unwrap();
+        let tid = created_th["thread"]["id"].as_str().unwrap().to_string();
+        client
+            .add_thread_message(&tid, "user", "Bonjour Nova", None, false)
+            .await
+            .unwrap();
+        client
+            .add_thread_message(&tid, "assistant", "Bonjour !", Some("ollama_chat/qwen2.5-3b-lxc"), false)
+            .await
+            .unwrap();
+        let detail = client.get_thread(&tid).await.unwrap();
+        assert_eq!(detail.messages.len(), 2);
+        let list = client.list_threads(Some("default")).await.unwrap();
+        assert!(list.threads.iter().any(|t| t.id == tid));
+        client.delete_thread(&tid).await.unwrap();
+
+        // Live streaming chat with real model / fallback metadata check
+        let mut streamed = String::new();
+        let res = client
+            .stream_chat_with_meta(
+                &ChatStreamRequest {
+                    model: "fast-local".into(),
+                    messages: vec![ChatMessage {
+                        role: "user".into(),
+                        content: "Réponds uniquement OK_NOVA_V04".into(),
+                    }],
+                    stream: true,
+                },
+                None,
+                |_| {},
+                |d| streamed.push_str(d),
+            )
+            .await
+            .unwrap();
+        assert!(!res.content.is_empty() && res.content == streamed);
+        assert!(!res.meta.actual_model.is_empty());
+
+        // Live async mission create + SSE stream + immediate cancel
+        let created = client
+            .create_mission(&CreateMissionRequest {
+                objective: "Test annulation nova-client v0.4".into(),
+                model: Some("openai/fast-local".into()),
+                project_id: "default".into(),
+                mode: "plan".into(),
+                max_cycles: 1,
+                approval_timeout_secs: Some(30),
+            })
+            .await
+            .unwrap();
+        assert!(!created.job_id.is_empty());
+        let cancelled = client.cancel_mission(&created.job_id).await.unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+
+        let mut seen_cancelled = false;
+        client
+            .stream_mission_events(&created.job_id, None, |ev| {
+                if ev.status == "cancelled" {
+                    seen_cancelled = true;
+                }
+            })
+            .await
+            .unwrap();
+        assert!(seen_cancelled);
+    }
+}
