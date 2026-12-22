@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v0.8.0</title>
+<title>Nova Desktop v0.8.1</title>
 <style>
   /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
@@ -76,7 +76,13 @@
   .msg-actions button{font-size:11px;padding:3px 7px;color:var(--muted);background:transparent;border-color:transparent}
   .msg-actions button:hover{color:var(--text);background:var(--elev)}
   pre{margin:0;white-space:pre-wrap;word-break:break-word;font-family:var(--mono);font-size:12px;line-height:1.5}
-  .msg-row.user pre{font-family:var(--sans);font-size:13px}
+  .msg-row.user pre{font-family:var(--sans);font-size:13.5px}
+  .chat-prose{font-family:var(--sans);font-size:13.5px;line-height:1.62;color:var(--text);white-space:pre-wrap;word-break:break-word}
+  .chat-prose p{margin:0 0 8px}
+  .chat-prose p:last-child{margin-bottom:0}
+  .chat-prose code{font-family:var(--mono);font-size:12px;background:var(--elev2);border:1px solid var(--border2);border-radius:5px;padding:1px 5px}
+  .chat-prose pre.code-blk{background:var(--elev);border:1px solid var(--border2);border-radius:10px;padding:10px 12px;margin:8px 0;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.48}
+  .typing-hint{color:var(--muted);font-style:italic}
 
   /* Multi-agent orchestrator pipeline pills & Web search sources */
   .orch-bar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0 0 8px}
@@ -169,7 +175,7 @@
 <!-- Modals -->
 <div id="setup-modal" class="modal">
   <div class="modal-box" style="width:450px">
-    <div class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.8.0 — Connexion VPS</div>
+    <div class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.8.1 — Connexion VPS</div>
     <div style="font-size:12px;color:var(--muted)">Profil &amp; token chiffrés dans Windows Credential Manager (aucun secret en clair).</div>
     <select id="cfg-mode">
       <option value="ssh_tunnel">Tunnel SSH intégré (compte restreint nova-tunnel)</option>
@@ -269,7 +275,7 @@
 <!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.8.0</span>
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.8.1</span>
 
   <div class="mode-switch" role="tablist" aria-label="Mode Nova">
     <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
@@ -397,7 +403,7 @@
 
         <div id="ctx-chips-bar" class="chips-bar hidden"></div>
 
-        <textarea id="prompt-in" class="composer-ta" placeholder="Demande à Nova Lead (multi-agents gratuits)… tape @ pour cibler un fichier (Ctrl+Enter pour envoyer)"></textarea>
+        <textarea id="prompt-in" class="composer-ta" placeholder="Demande à Nova Lead (multi-agents gratuits)… Entrée pour envoyer, Maj+Entrée pour nouvelle ligne"></textarea>
 
         <div class="composer-bar">
           <button id="btn-attach-at" class="pill-btn dev-only" title="Attacher un fichier (@fichier)">+ @</button>
@@ -505,15 +511,80 @@ function el(tag, cls, text){
 function stripThink(s){ return String(s || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<think>[\s\S]*$/gi, '').trim(); }
 function curProj(){ return document.getElementById('project-select').value || 'default'; }
 
+function scrollChatIfNearBottom(force){
+  const sc = document.getElementById('chat-scroll');
+  if(force || (sc.scrollHeight - sc.scrollTop - sc.clientHeight < 95)){
+    sc.scrollTop = sc.scrollHeight;
+  }
+}
+
+function appendInlineFormatted(parent, line){
+  // Safe DOM-only inline formatter for **bold** and `code` (ZERO innerHTML)
+  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let last = 0, m;
+  while((m = re.exec(line)) !== null){
+    if(m.index > last) parent.appendChild(document.createTextNode(line.slice(last, m.index)));
+    const tok = m[0];
+    if(tok.startsWith('**')){
+      const st = document.createElement('strong');
+      st.textContent = tok.slice(2, -2);
+      parent.appendChild(st);
+    } else {
+      const cd = document.createElement('code');
+      cd.textContent = tok.slice(1, -1);
+      parent.appendChild(cd);
+    }
+    last = re.lastIndex;
+  }
+  if(last < line.length) parent.appendChild(document.createTextNode(line.slice(last)));
+}
+
+function renderRichProse(container, rawText){
+  // Pure DOM-only Markdown renderer (paragraphs, **bold**, `code`, fenced code blocks — ZERO innerHTML)
+  container.replaceChildren();
+  const text = String(rawText || '');
+  const parts = text.split(/(```[\s\S]*?```)/g);
+  const frag = document.createDocumentFragment();
+  for(const part of parts){
+    if(!part) continue;
+    if(part.startsWith('```') && part.endsWith('```')){
+      const inner = part.slice(3, -3).replace(/^[a-zA-Z0-9_-]*\n/, '');
+      const pre = el('pre', 'code-blk', inner);
+      frag.appendChild(pre);
+    } else {
+      const paras = part.split(/\n{2,}/);
+      for(const para of paras){
+        const trimmed = para.replace(/^\n+|\n+$/g, '');
+        if(!trimmed) continue;
+        const p = document.createElement('p');
+        const lines = trimmed.split('\n');
+        lines.forEach((ln, idx) => {
+          if(idx > 0) p.appendChild(document.createElement('br'));
+          appendInlineFormatted(p, ln);
+        });
+        frag.appendChild(p);
+      }
+    }
+  }
+  container.appendChild(frag);
+}
+
 function scheduleFlush(){
   if(rafPending) return;
   rafPending = true;
   requestAnimationFrame(() => {
     rafPending = false;
     if(!activeMsg) return;
-    activeMsg.pre.textContent = missionLines.length > 0 ? missionLines.join('\n') : stripThink(chatBuf);
-    const sc = document.getElementById('chat-scroll');
-    sc.scrollTop = sc.scrollHeight;
+    if(missionLines.length > 0){
+      activeMsg.pre.textContent = missionLines.join('\n');
+    } else {
+      const clean = stripThink(chatBuf);
+      if(clean){
+        activeMsg.pre.classList.remove('typing-hint');
+        activeMsg.pre.textContent = clean;
+      }
+    }
+    scrollChatIfNearBottom(false);
   });
 }
 
@@ -579,8 +650,9 @@ function renderSourcesBar(container, sources){
   }
 }
 
-function appendMsg(role, text, metaLabel){
+function appendMsg(role, text, metaLabel, proseMode){
   const isUser = role === 'user';
+  const useProse = !!proseMode && !isUser;
   const row = el('div', 'msg-row ' + (isUser ? 'user' : 'assistant'));
   const bubble = el('div', 'msg-bubble');
   const metaSpan = el('span', '', metaLabel || '');
@@ -592,7 +664,8 @@ function appendMsg(role, text, metaLabel){
     bubble.appendChild(metaBar);
     bubble.appendChild(orchBar);
   }
-  const pre = el('pre', '', text || '');
+  const pre = useProse ? el('div', 'chat-prose', text || '') : el('pre', '', text || '');
+  if(useProse && text) renderRichProse(pre, text);
   bubble.appendChild(pre);
   if(!isUser){
     bubble.appendChild(sourcesBar);
@@ -606,9 +679,8 @@ function appendMsg(role, text, metaLabel){
   const b = document.getElementById('chat-box');
   b.appendChild(row);
   while(b.children.length > MAX_CHAT_MSGS) b.removeChild(b.firstChild);
-  const sc = document.getElementById('chat-scroll');
-  sc.scrollTop = sc.scrollHeight;
-  return { pre, metaSpan, orchBar, sourcesBar };
+  scrollChatIfNearBottom(true);
+  return { pre, metaSpan, orchBar, sourcesBar, useProse };
 }
 
 function switchTab(t){
@@ -633,8 +705,8 @@ function setAppMode(nextMode){
   document.getElementById('threads-sec-title').textContent = isChat ? 'Discussions Chat' : 'Discussions Dev';
   document.getElementById('btn-new-thread').textContent = isChat ? '+ Nouvelle discussion Chat' : '+ Nouvelle session Dev';
   document.getElementById('prompt-in').placeholder = isChat
-    ? 'Discute avec Nova Chat (idées, rédaction, prompts, recherche web gratuite, lecture d\'URL)…'
-    : 'Demande à Nova Lead (multi-agents gratuits)… tape @ pour attacher un fichier (Ctrl+Enter pour envoyer)';
+    ? 'Écris à Nova Chat (Entrée pour envoyer, Maj+Entrée pour nouvelle ligne)…'
+    : 'Demande à Nova Lead (multi-agents gratuits)… Entrée pour envoyer, @ pour un fichier';
   document.getElementById('sb-mode').textContent = isChat ? 'Mode: Chat (Nova Chat · lecture seule)' : 'Mode: Dev (Nova Lead · multi-agents)';
   if(isChat){
     attachedFiles = [];
@@ -918,7 +990,7 @@ async function openThread(tid){
   document.getElementById('chat-box').replaceChildren();
   for(const m of (d.messages || []).slice(-MAX_CHAT_MSGS)){
     const meta = m.model_used ? (m.fallback_used ? (m.model_used + ' (fallback)') : m.model_used) : '';
-    appendMsg(m.role, m.content, meta);
+    appendMsg(m.role, m.content, meta, appMode === 'chat' && m.role === 'assistant');
     if(m.role === 'user' || m.role === 'assistant') chatHistory.push({role: m.role, content: m.content});
   }
   loadThreads();
@@ -1212,23 +1284,28 @@ async function sendPrompt(){
   attachedFiles = [];
   updateContextChips();
 
+  // Start thread persistence in parallel so streaming starts at t=0ms without waiting for DB round-trip!
+  let threadPromise = Promise.resolve(activeThreadId);
   if(!activeThreadId){
-    try{
-      const proj = appMode === 'chat' ? 'general' : curProj();
-      const r = await invoke('api_create_thread', {projectId: proj, title: text.slice(0, 60), model: effModel, mode: appMode});
-      activeThreadId = r.thread?.id || null;
-      document.getElementById('crumb-thread').textContent = text.slice(0, 42);
-    }catch(_){}
+    const proj = appMode === 'chat' ? 'general' : curProj();
+    document.getElementById('crumb-thread').textContent = text.slice(0, 42);
+    threadPromise = invoke('api_create_thread', {projectId: proj, title: text.slice(0, 60), model: effModel, mode: appMode})
+      .then(r => { activeThreadId = r.thread?.id || null; return activeThreadId; })
+      .catch(() => null);
   }
   appendMsg('user', (filesToSend.length ? (filesToSend.map(f => '@' + f).join(' ') + '\n') : '') + text);
-  if(activeThreadId){ invoke('api_add_thread_message', {threadId: activeThreadId, role: 'user', content: text, modelUsed: null, fallbackUsed: false}).catch(() => {}); }
+  threadPromise.then(tid => {
+    if(tid) invoke('api_add_thread_message', {threadId: tid, role: 'user', content: text, modelUsed: null, fallbackUsed: false}).catch(() => {});
+  });
   missionLines = [];
   activeOrchSteps = [];
 
   if(appMode === 'chat'){
     chatHistory.push({role:'user', content:text});
     chatBuf = '';
-    activeMsg = appendMsg('Nova Chat', '');
+    activeMsg = appendMsg('Nova Chat', '', '', true);
+    activeMsg.pre.classList.add('typing-hint');
+    activeMsg.pre.textContent = '…';
     try{
       const useWeb = webSearchPref === 'on' ? true : (webSearchPref === 'off' ? false : null);
       const res = await invoke('api_stream_chat_assist', {
@@ -1242,7 +1319,9 @@ async function sendPrompt(){
         }
       });
       const clean = stripThink(res.content || '');
-      activeMsg.pre.textContent = clean;
+      activeMsg.pre.classList.remove('typing-hint');
+      renderRichProse(activeMsg.pre, clean);
+      scrollChatIfNearBottom(false);
       if(res.meta){
         const parts = [res.meta.fallback_used ? ('⚠ fallback -> ' + res.meta.actual_model) : res.meta.actual_model];
         parts.push((res.meta.cost_tier || 'free') + '/' + (res.meta.privacy_tier || '?'));
@@ -1253,11 +1332,14 @@ async function sendPrompt(){
         renderSourcesBar(activeMsg.sourcesBar, res.meta.sources || []);
       }
       chatHistory.push({role:'assistant', content:clean});
-      if(activeThreadId){
-        invoke('api_add_thread_message', {threadId: activeThreadId, role: 'assistant', content: clean, modelUsed: res.meta?.actual_model || effModel, fallbackUsed: !!res.meta?.fallback_used}).then(() => loadThreads()).catch(() => {});
-      }
+      threadPromise.then(tid => {
+        if(tid) invoke('api_add_thread_message', {threadId: tid, role: 'assistant', content: clean, modelUsed: res.meta?.actual_model || effModel, fallbackUsed: !!res.meta?.fallback_used}).then(() => loadThreads()).catch(() => {});
+      });
       loadObsAndCosts();
-    }catch(err){ activeMsg.pre.textContent = 'Erreur Nova Chat: ' + String(err); }
+    }catch(err){
+      activeMsg.pre.classList.remove('typing-hint');
+      activeMsg.pre.textContent = 'Erreur Nova Chat: ' + String(err);
+    }
   } else {
     const devMode = document.getElementById('dev-exec-mode').value || 'auto';
     activeMsg = appendMsg('Nova Lead (' + devMode + (ecoMode ? ' · 0€' : ' · payant') + ')', 'Aiguillage multi-agents Nova Lead...');
@@ -1440,7 +1522,7 @@ document.getElementById('prompt-in').addEventListener('input', e => {
   else document.getElementById('at-popover').classList.add('hidden');
 });
 document.getElementById('prompt-in').addEventListener('keydown', e => {
-  if(e.ctrlKey && e.key === 'Enter'){ e.preventDefault(); sendPrompt(); }
+  if(e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); sendPrompt(); }
   if(e.key === 'Escape'){ document.getElementById('at-popover').classList.add('hidden'); document.getElementById('model-popover-stack').classList.add('hidden'); }
 });
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
@@ -1472,6 +1554,12 @@ if(listen){
       sb.textContent = '↻ SSH ' + st.state + (st.reconnect_attempts ? (' #' + st.reconnect_attempts) : ''); sb.style.color = 'var(--warn)'; dot.className = 'dot warn';
     } else if(st.state === 'error'){
       sb.textContent = '✕ SSH: ' + String(st.last_error || '').slice(0, 60); sb.style.color = 'var(--err)'; dot.className = 'dot err';
+    }
+  });
+  listen('nova-chat-status', ev => {
+    if(activeMsg && !chatBuf && ev.payload){
+      activeMsg.pre.classList.add('typing-hint');
+      activeMsg.pre.textContent = String(ev.payload);
     }
   });
   listen('nova-chat-delta', ev => { if(activeMsg){ chatBuf += ev.payload; scheduleFlush(); } });

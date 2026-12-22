@@ -580,12 +580,16 @@ async fn api_stream_chat_assist(
     let c = current_client(&state).await?;
     let (tx, rx) = watch::channel(false);
     *state.stream_cancel.lock().await = Some(tx);
+    let app_status = app.clone();
     let app_meta = app.clone();
     let app_delta = app.clone();
     let res = c
         .stream_chat_assist(
             &req,
             Some(rx),
+            move |st| {
+                let _ = app_status.emit("nova-chat-status", st);
+            },
             move |meta| {
                 let _ = app_meta.emit("nova-chat-meta", meta);
             },

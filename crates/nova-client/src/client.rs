@@ -43,11 +43,11 @@ impl NovaClient {
     pub fn new(cfg: NovaClientConfig) -> Result<Self, NovaError> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
-            .user_agent("Nova-Client/0.8.0")
+            .user_agent("Nova-Client/0.8.1")
             .build()?;
         let stream_http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .user_agent("Nova-Client/0.8.0")
+            .user_agent("Nova-Client/0.8.1")
             .build()?;
         Ok(Self {
             base_url: cfg.base_url.trim_end_matches('/').to_string(),
@@ -393,16 +393,18 @@ impl NovaClient {
     }
 
     /// Streams SSE from `/api/chat/assist` (Nova Chat read-only conversational mode with free web search & web_fetch).
-    pub async fn stream_chat_assist<F, M>(
+    pub async fn stream_chat_assist<F, M, S>(
         &self,
         req: &ChatAssistRequest,
         mut cancel_rx: Option<watch::Receiver<bool>>,
+        mut on_status: S,
         mut on_meta: M,
         mut on_delta: F,
     ) -> Result<ChatAssistResult, NovaError>
     where
         F: FnMut(&str) + Send,
         M: FnMut(&ChatAssistMeta) + Send,
+        S: FnMut(&str) + Send,
     {
         let url = format!("{}/api/chat/assist", self.base_url);
         let resp = self
@@ -461,6 +463,10 @@ impl NovaClient {
                     return Ok(ChatAssistResult { content: full, meta });
                 }
                 if let Ok(v) = serde_json::from_str::<Value>(payload) {
+                    if let Some(st) = v.get("nova_status").and_then(|s| s.as_str()) {
+                        on_status(st);
+                        continue;
+                    }
                     if let Some(nm) = v.get("nova_meta")
                         && let Ok(parsed) = serde_json::from_value::<ChatAssistMeta>(nm.clone())
                     {
@@ -760,7 +766,7 @@ mod tests {
         assert_eq!(proj_obs["ok"], true);
 
         let diag = client.diagnostic().await.unwrap();
-        assert_eq!(diag["version"], "0.8.0");
+        assert_eq!(diag["version"], "0.8.1");
         let nmd = client.get_nova_md("default").await.unwrap();
         assert_eq!(nmd["ok"], true);
 
