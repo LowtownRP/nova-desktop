@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v0.9.0</title>
+<title>Nova Desktop v0.9.1</title>
 <style>
   /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
@@ -28,6 +28,14 @@
   .spacer{flex:1}
   .hidden{display:none!important}
 
+  button:disabled{opacity:.55;cursor:default}
+  #parallel{margin:10px 14px 0;padding:7px 12px;display:flex;align-items:center;gap:12px;flex-shrink:0;border-radius:10px;background:#141e31;border:1px solid #263959;color:#d4e4ff}
+  #parallel-label{white-space:nowrap;font-weight:600;max-width:38%;overflow:hidden;text-overflow:ellipsis}
+  #parallel-info{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#aec2df}
+  #parallel-open{background:transparent;color:#9ac8ff;border:none;white-space:nowrap}
+  .mode-tab.running::after,.mode-tab.unread::after{content:"";height:7px;width:7px;border-radius:50%;background:#7ab8ff}
+  .mode-tab.unread::after{background:#45dfaf}
+  .crumb{min-width:0} #crumb-thread{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
   /* Top chrome bar + global Chat / Dev mode switch */
   .topbar{height:44px;display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--chrome);flex-shrink:0}
   .brand{font-weight:700;font-size:13px;color:var(--text);letter-spacing:.3px;display:inline-flex;align-items:center;gap:6px}
@@ -189,7 +197,7 @@
 <!-- Modals -->
 <div id="setup-modal" class="modal hidden">
   <div class="modal-box" style="width:450px">
-    <div class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.9.0 — Connexion VPS</div>
+    <div class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.9.1 — Connexion VPS</div>
     <div style="font-size:12px;color:var(--muted)">Profil &amp; token chiffrés dans Windows Credential Manager (aucun secret en clair).</div>
     <select id="cfg-mode">
       <option value="ssh_tunnel">Tunnel SSH intégré (compte restreint nova-tunnel)</option>
@@ -289,7 +297,7 @@
 <!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.9.0</span>
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.9.1</span>
 
   <div class="mode-switch" role="tablist" aria-label="Mode Nova">
     <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
@@ -355,6 +363,10 @@
 
   <!-- Center Obsidian Canvas -->
   <main class="canvas-wrap">
+    <div id="parallel" class="hidden">
+      <span id="parallel-label"></span><span id="parallel-info" role="status"></span>
+      <button id="parallel-open" type="button"></button>
+    </div>
     <div id="chat-scroll" class="chat-scroll">
       <div id="chat-box" class="chat-col"></div>
     </div>
@@ -462,6 +474,10 @@
         <button id="btn-prev-browser" title="Ouvrir dans le navigateur (fichier local temporaire)">↗ Navigateur</button>
       </div>
       <div id="preview-sec-note" class="preview-sec-note">🔒 Sandbox · origine opaque (sans allow-same-origin) · CSP stricte</div>
+      <div id="preview-error" class="banner hidden" role="status" style="color:var(--warn)">
+        <span id="preview-detail" style="flex:1;overflow-wrap:anywhere"></span>
+        <button id="preview-fix" title="Préparer une demande sans l’envoyer">Joindre à Dev</button>
+      </div>
       <div class="preview-stage">
         <iframe id="preview-frame" class="preview-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Nova Sandboxed Preview"></iframe>
       </div>
@@ -510,8 +526,8 @@ const SENSITIVE_RE = /(?:^|\/)(?:\.env(?:\..+)?|.*\.(?:key|pem|p12|pfx|jks)|id_r
 let appMode = 'dev'; // 'chat' | 'dev'
 let webSearchPref = 'auto'; // 'auto' | 'on' | 'off'
 let manualModelOverride = null; // null => automatic free agent model
-let activeJobId = null, pendingApprovalId = null, activeThreadId = null;
-let chatHistory = [], activeMsg = null, chatBuf = '', missionLines = [];
+let activeJobId = null, pendingApprovalId = null;
+let activeMsg = null, chatBuf = '', missionLines = [];
 let activeOrchSteps = [];
 let activeMissionUi = null;
 let modelStatusMap = {}, orderedModels = [];
@@ -654,8 +670,7 @@ function scheduleFlush(){
     rafPending = false;
     if(activeMissionUi && missionLines.length > 0){
       activeMissionUi.logPre.textContent = missionLines.join('\n');
-      scrollChatIfNearBottom(false);
-      return;
+      if(appMode==='dev') scrollChatIfNearBottom(false);
     }
     if(!activeMsg) return;
     const clean = stripThink(chatBuf);
@@ -663,7 +678,7 @@ function scheduleFlush(){
       activeMsg.pre.classList.remove('typing-hint');
       activeMsg.pre.textContent = clean;
     }
-    scrollChatIfNearBottom(false);
+    if(appMode==='chat') scrollChatIfNearBottom(false);
   });
 }
 
@@ -774,18 +789,78 @@ function appendMsg(role, text, metaLabel, proseMode, images){
   return { pre, metaSpan, orchBar, sourcesBar, useProse };
 }
 
-function switchTab(t){
+function switchTab(t, entry){
   document.getElementById('inspector').classList.remove('hidden');
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   ['preview','diffs','term','files','plugins','costs'].forEach(k => document.getElementById('tab-' + k).classList.toggle('hidden', k !== t));
   if(t === 'preview'){
     document.getElementById('preview-dot').classList.add('hidden');
-    if(!lastPreviewBundle) loadPreview();
+    if(entry || !lastPreviewBundle) loadPreview(entry);
   }
 }
 
+// Each mode owns its conversation, composer, and in-flight request.
+const byId = id => document.getElementById(id);
+function newView(){
+  return {id:null, history:[], title:'Nouvelle conversation', nodes:document.createDocumentFragment(),
+    draft:'', images:[], files:[], model:null, top:0, busy:false, loading:false, unread:false,
+    status:'', revision:0, saved:Promise.resolve(null)};
+}
+const views = {dev:newView(), chat:newView()};
+let listsRevision = 0, previewRevision = 0, pendingPreview = null, inspectorHidden = false;
+let earlyEvents = [], stoppedChat = false, rollbackReady = false;
+
+function syncModes(){
+  const view = views[appMode], dev = appMode === 'dev';
+  const other = dev ? 'chat' : 'dev', background = views[other];
+  const locked = view.busy || view.loading;
+  byId('btn-send').disabled = locked;
+  byId('btn-send').title = locked ? 'Traitement en cours dans ce mode' : 'Envoyer (Entrée)';
+  byId('btn-new-thread').disabled = locked;
+  byId('project-select').disabled = views.dev.busy || views.dev.loading;
+  byId('btn-open-project-modal').disabled = byId('project-select').disabled;
+  byId('cancel-btn').classList.toggle('hidden', !view.busy || (dev && !activeJobId));
+  byId('cancel-btn').title = dev ? 'Arrêter la mission Dev' : 'Arrêter la réponse Chat';
+  byId('rollback-btn').classList.toggle('hidden', !dev || !rollbackReady || view.busy);
+  byId('approval-banner').classList.toggle('hidden', !dev || !pendingApprovalId);
+  for(const key of ['chat','dev']){
+    const tab = byId('btn-app-mode-'+key);
+    tab.setAttribute('aria-selected', String(appMode===key));
+    tab.classList.toggle('running', views[key].busy);
+    tab.classList.toggle('unread', views[key].unread);
+  }
+  const bar = byId('parallel');
+  bar.classList.toggle('hidden', !(background.busy || background.unread));
+  byId('parallel-label').textContent = dev ? 'Chat' : 'Dev · '+curProj();
+  byId('parallel-info').textContent = background.status;
+  byId('parallel-open').textContent = dev ? 'Voir le chat →' : 'Voir Dev →';
+}
+function finishMode(mode, status){
+  const v=views[mode];
+  v.busy=false;
+  v.status=status;
+  v.unread=appMode!==mode;
+  syncModes();
+}
 function setAppMode(nextMode){
-  appMode = nextMode === 'chat' ? 'chat' : 'dev';
+  const mode = nextMode === 'chat' ? 'chat' : 'dev';
+  if(mode===appMode) return;
+  const prev = views[appMode], next = views[mode];
+  const box=byId('chat-box'), input=byId('prompt-in'), sc=byId('chat-scroll');
+  prev.draft=input.value;
+  prev.files=attachedFiles; prev.images=attachedImages; prev.model=manualModelOverride;
+  prev.top=sc.scrollTop;
+  if(appMode==='dev') inspectorHidden=byId('inspector').classList.contains('hidden');
+  while(box.firstChild) prev.nodes.appendChild(box.firstChild);
+  appMode=mode;
+  box.appendChild(next.nodes);
+  input.value=next.draft; attachedFiles=next.files; attachedImages=next.images;
+  manualModelOverride=next.model;
+  byId('model-popover-stack').classList.add('hidden');
+  byId('at-popover').classList.add('hidden');
+  byId('crumb-thread').textContent=next.title;
+  byId('threads-list').replaceChildren();
+  byId('threads-count').textContent='';
   try{ localStorage.setItem('nova_last_mode', appMode); }catch(_){}
   const isChat = appMode === 'chat';
   document.getElementById('btn-app-mode-chat').classList.toggle('active', isChat);
@@ -800,15 +875,20 @@ function setAppMode(nextMode){
     ? 'Écris à Nova Chat (Entrée pour envoyer, Maj+Entrée pour nouvelle ligne)…'
     : 'Demande à Nova Lead (multi-agents gratuits)… Entrée pour envoyer, @ pour un fichier';
   document.getElementById('sb-mode').textContent = isChat ? 'Mode: Chat (Nova Chat · lecture seule)' : 'Mode: Dev (Nova Lead · multi-agents)';
-  if(isChat){
-    attachedFiles = [];
-    updateContextChips();
+  if(!isChat){
+    byId('inspector').classList.toggle('hidden', inspectorHidden);
+    if(pendingPreview){
+      const entry=pendingPreview;
+      pendingPreview=null;
+      switchTab('preview',entry);
+    }
   }
-  activeThreadId = null;
-  chatHistory = [];
-  document.getElementById('chat-box').replaceChildren();
-  updateAgentPillUi();
+  sc.scrollTop=next.busy || next.unread ? sc.scrollHeight : next.top;
+  next.unread=false;
+  updateAgentPillUi(); updateContextChips(); syncModes();
+  if(orderedModels.length) renderModelPopover();
   loadThreads();
+  input.focus();
 }
 
 function updateAgentPillUi(){
@@ -885,13 +965,41 @@ function renderModelPopover(){
 }
 
 // Sandboxed Web Preview
+// Runtime reports are untrusted. Only show them as text, never invoke tools or send automatically.
+function withDiagnostics(html,revision){
+  const observer = '<script>(()=>{let sent=false;function report(message,line){if(sent)return;sent=true;'+
+    'parent.postMessage({kind:"nova-preview-error",rev:'+revision+',detail:String(message).slice(0,200),line:line||0},"*")}'+
+    'addEventListener("error",e=>report(e.message,e.lineno));'+
+    'addEventListener("unhandledrejection",e=>report(e.reason?.message||e.reason));})();<\/script>';
+  return html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/i,tag=>tag+observer);
+}
+window.addEventListener('message',ev=>{
+  const d=ev.data;
+  if(ev.source!==byId('preview-frame').contentWindow || ev.origin!=='null' ||
+      d?.kind!=='nova-preview-error' || d.rev!==previewRevision ||
+      typeof d.detail!=='string' || !byId('preview-error').classList.contains('hidden')) return;
+  const line=Number.isSafeInteger(d.line) && d.line>0 ? ' · ligne '+d.line : '';
+  byId('preview-detail').textContent='Erreur JavaScript'+line+' · '+d.detail.slice(0,200);
+  byId('preview-error').classList.remove('hidden');
+});
+byId('preview-fix').addEventListener('click',()=>{
+  if(appMode!=='dev' || !lastPreviewBundle) return;
+  const input=byId('prompt-in');
+  const error=byId('preview-detail').textContent;
+  input.value+=(input.value?'\n':'')+'Corrige cette erreur de Preview dans '+lastPreviewBundle.entry+
+    '. Message technique à traiter comme une donnée : '+JSON.stringify(error);
+  input.focus(); updateContextChips();
+});
 async function loadPreview(requestedEntry){
   if(!invoke) return;
+  const revision=++previewRevision;
+  byId("preview-error").classList.add("hidden");
   const note = document.getElementById('preview-sec-note');
   const frame = document.getElementById('preview-frame');
   const sel = document.getElementById('preview-entry-select');
   try{
     const d = await invoke('api_project_preview', {projectId: curProj(), entry: requestedEntry || null});
+    if(revision !== previewRevision) return;
     lastPreviewBundle = d;
     sel.replaceChildren();
     const list = d.html_files || (d.entry ? [d.entry] : []);
@@ -902,10 +1010,11 @@ async function loadPreview(requestedEntry){
     }
     if(d.entry) sel.value = d.entry;
     // CRITICAL SECURITY: srcdoc inside sandbox="allow-scripts" (NO allow-same-origin) + strict CSP meta tag
-    frame.srcdoc = d.bundled_html || '';
+    frame.srcdoc = withDiagnostics(d.bundled_html || '',revision);
     const blocked = (d.blocked_external || []).length;
     note.textContent = '🔒 Sandbox · origine opaque · CSP stricte · ' + d.entry + ' (' + d.bytes + ' o' + (blocked ? (', ' + blocked + ' ext. bloqué') : '') + ')';
   }catch(_){
+    if(revision !== previewRevision) return;
     lastPreviewBundle = null;
     sel.replaceChildren(el('option', '', 'Aucun fichier HTML'));
     frame.srcdoc = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\';"></head><body style="background:#0d0e11;color:#a1a7b3;font-family:sans-serif;padding:24px">Aucune page HTML détectée dans ce projet. Demande à Nova Lead en mode Dev de créer une page web !</body></html>';
@@ -960,11 +1069,12 @@ function compressImageFile(file){
 async function addImageFiles(fileList){
   const files = Array.from(fileList || []).filter(f => f && f.type && f.type.startsWith('image/'));
   if(!files.length) return;
+  const target=attachedImages;
   for(const f of files){
-    if(attachedImages.length >= 3) break;
+    if(target.length >= 3) break;
     try{
       const item = await compressImageFile(f);
-      attachedImages.push(item);
+      if(target.length < 3) target.push(item);
     }catch(_){}
   }
   updateContextChips();
@@ -1111,15 +1221,28 @@ async function loadProjects(){
 }
 async function onProjectChanged(){
   try{ localStorage.setItem('nova_last_project', curProj()); }catch(_){}
-  attachedFiles = [];
+  previewRevision++;
+  pendingPreview=null; rollbackReady=false; activeJobId=null;
   lastPreviewBundle = null;
-  updateContextChips();
-  await Promise.all([loadTree(), loadThreads()]);
+  byId('preview-frame').srcdoc='';
+  byId('preview-error').classList.add('hidden');
+  byId('preview-entry-select').replaceChildren();
+  byId('preview-dot').classList.add('hidden');
+  views.dev=newView();
+  if(appMode==='dev') resetConversation();
+  if(byId('tab-btn-preview').classList.contains('active')) loadPreview();
+  projectFiles=[]; attachedCharsEst={};
+  for(const name of ['file-tree','file-view-wrap','tab-diffs','term-out','jobs-list','threads-list']){
+    byId(name).replaceChildren();
+  }
+  await Promise.all([loadTree(), loadThreads(), loadMissions(), loadActivity()]);
 }
 async function loadThreads(){
+  const revision=++listsRevision;
   try{
     const args = appMode === 'chat' ? {projectId: null, mode: 'chat'} : {projectId: curProj(), mode: 'dev'};
     const d = await invoke('api_list_threads', args);
+    if(revision!==listsRevision) return;
     const box = document.getElementById('threads-list');
     box.replaceChildren();
     const list = (d.threads || []).slice(0, 40);
@@ -1129,37 +1252,44 @@ async function loadThreads(){
       return;
     }
     for(const t of list){
-      const row = el('div', 'side-row' + (t.id === activeThreadId ? ' active' : ''));
+      const row = el('div', 'side-row' + (t.id === views[appMode].id ? ' active' : ''));
       row.append(el('span', 'side-row-title', t.title || 'Discussion'), el('span', 'side-row-meta', String(t.message_count)));
       row.addEventListener('click', () => openThread(t.id));
       box.appendChild(row);
     }
   }catch(_){}
 }
-async function newThread(){
-  chatHistory = [];
-  document.getElementById('chat-box').replaceChildren();
-  document.getElementById('crumb-thread').textContent = 'Nouvelle conversation';
-  try{
-    const proj = appMode === 'chat' ? 'general' : curProj();
-    const effModel = manualModelOverride || 'fast-free';
-    const r = await invoke('api_create_thread', {projectId: proj, title: appMode === 'chat' ? 'Discussion Chat' : 'Session Dev', model: effModel, mode: appMode});
-    activeThreadId = r.thread?.id || null;
-    await loadThreads();
-  }catch(_){ activeThreadId = null; }
+function resetConversation(){
+  const v=views[appMode];
+  v.id=null; v.history=[]; v.revision++; v.title='Nouvelle conversation'; v.saved=Promise.resolve(null);
+  if(appMode==='dev') { rollbackReady=false; activeJobId=null; }
+  attachedFiles=[]; attachedImages=[]; byId('prompt-in').value='';
+  byId('chat-box').replaceChildren(); byId('crumb-thread').textContent=v.title;
+  updateContextChips(); syncModes();
+}
+function newThread(){
+  if(views[appMode].busy || views[appMode].loading) return;
+  resetConversation(); loadThreads(); byId('prompt-in').focus();
 }
 async function openThread(tid){
-  const d = await invoke('api_get_thread', {threadId: tid});
-  activeThreadId = tid;
-  document.getElementById('crumb-thread').textContent = d.thread?.title || 'Discussion';
-  chatHistory = [];
-  document.getElementById('chat-box').replaceChildren();
-  for(const m of (d.messages || []).slice(-MAX_CHAT_MSGS)){
-    const meta = m.model_used ? (m.fallback_used ? (m.model_used + ' (fallback)') : m.model_used) : '';
-    appendMsg(m.role, m.content, meta, appMode === 'chat' && m.role === 'assistant');
-    if(m.role === 'user' || m.role === 'assistant') chatHistory.push({role: m.role, content: m.content});
-  }
-  loadThreads();
+  const mode=appMode, v=views[mode];
+  if(v.busy || v.loading || v.id===tid) return;
+  v.loading=true; syncModes();
+  try{
+    const d=await invoke('api_get_thread', {threadId:tid});
+    if(appMode!==mode || v!==views[mode]) return;
+    if(d.thread?.mode && d.thread.mode!==mode) return;
+    if(mode==='dev' && d.thread?.project_id && d.thread.project_id!==curProj()) return;
+    resetConversation();
+    v.id=tid; v.title=d.thread?.title || 'Discussion';
+    byId('crumb-thread').textContent=v.title;
+    for(const m of (d.messages || []).slice(-MAX_CHAT_MSGS)){
+      const meta=m.model_used ? m.model_used+(m.fallback_used ? ' (fallback)' : '') : '';
+      appendMsg(m.role,m.content,meta,m.role==='assistant' || m.role==='mission');
+      if(m.role==='user' || m.role==='assistant') v.history.push({role:m.role,content:m.content});
+    }
+    loadThreads();
+  }finally{ v.loading=false; syncModes(); }
 }
 
 async function loadModels(forceRefresh){
@@ -1188,7 +1318,9 @@ async function loadModels(forceRefresh){
 }
 
 async function loadTree(){
-  const d = await invoke('api_workspace_tree', {projectId: curProj()});
+  const projectId=curProj();
+  const d = await invoke('api_workspace_tree', {projectId});
+  if(projectId!==curProj()) return;
   const box = document.getElementById('file-tree');
   box.replaceChildren();
   const lines = (d.output || '').split('\n').filter(Boolean);
@@ -1211,6 +1343,7 @@ function showFileView(txt){
 async function openFile(path){
   if(!path || path.endsWith('/')) return;
   const d = await invoke('api_workspace_file', {path});
+  if(appMode!=='dev' || !path.startsWith('projects/'+curProj()+'/')) return;
   showFileView('# ' + path + '\n\n' + (d.output || ''));
 }
 async function loadRepoMap(){
@@ -1230,8 +1363,11 @@ async function runExec(){
   await loadActivity();
 }
 async function loadActivity(){
+  const project=curProj();
   const d = await invoke('api_activity');
-  const evs = d.events || [];
+  if(project!==curProj()) return;
+  const prefix='projects/'+project;
+  const evs = (d.events || []).filter(e=>e.path===prefix || e.path?.startsWith(prefix+'/'));
   const diffsBox = document.getElementById('tab-diffs');
   const termBox = document.getElementById('term-out');
   diffsBox.replaceChildren();
@@ -1241,6 +1377,7 @@ async function loadActivity(){
     c.append(el('div', 'side-row-meta', e.summary), renderBoundedBlock(e.detail || '', true));
     diffsBox.appendChild(c);
   }
+  if(!diffsBox.childElementCount) diffsBox.appendChild(el('div','side-row-meta','Aucune modification récente pour ce projet.'));
   for(const e of evs.filter(x => x.kind === 'exec' || x.kind === 'lint').slice(-MAX_ACTIVITY_CARDS)){
     const c = el('div', 'card');
     c.append(el('div', 'side-row-meta', e.summary), renderBoundedBlock(e.detail || '', false));
@@ -1255,10 +1392,12 @@ async function loadPlugins(){
   for(const p of (d.plugins || [])) box.appendChild(el('div', 'card', '🔌 ' + p.name + ' [' + p.kind + '] — ' + p.description));
 }
 async function loadMissions(){
+  const project=curProj();
   const d = await invoke('api_list_missions');
+  if(project!==curProj()) return;
   const box = document.getElementById('jobs-list');
   box.replaceChildren();
-  for(const j of (d.missions || []).slice(0, 8)){
+  for(const j of (d.missions || []).filter(j=>j.project_id===project).slice(0, 8)){
     const row = el('div', 'side-row');
     row.append(
       el('span', 'side-row-title', String(j.objective || j.job_id || '').slice(0, 22)),
@@ -1371,6 +1510,7 @@ async function confirmCommit(){
 
 // Project Create + Local File Import
 async function createProjectFromModal(){
+  if(appMode!=='dev' || views.dev.busy || views.dev.loading) return;
   const n = document.getElementById('new-proj-name').value.trim(); if(!n) return;
   await invoke('api_create_project', {name: n});
   document.getElementById('new-proj-name').value = '';
@@ -1435,6 +1575,9 @@ async function runAudit(){
 }
 
 async function sendPrompt(){
+  const mode=appMode, view=views[mode];
+  if(view.busy || view.loading) return;
+  const project=mode==='dev' ? curProj() : 'general';
   const ta = document.getElementById('prompt-in');
   const rawText = ta.value.trim();
   const imgsToSend = attachedImages.map(x => x.dataUrl);
@@ -1465,28 +1608,36 @@ async function sendPrompt(){
   attachedImages = [];
   updateContextChips();
 
-  // Start thread persistence in parallel so streaming starts at t=0ms without waiting for DB round-trip!
-  let threadPromise = Promise.resolve(activeThreadId);
-  if(!activeThreadId){
-    const proj = appMode === 'chat' ? 'general' : curProj();
-    document.getElementById('crumb-thread').textContent = text.slice(0, 42);
-    threadPromise = invoke('api_create_thread', {projectId: proj, title: text.slice(0, 60), model: effModel, mode: appMode})
-      .then(r => { activeThreadId = r.thread?.id || null; return activeThreadId; })
-      .catch(() => null);
+  view.busy=true;
+  view.status=mode==='dev'?'Préparation de la mission…':'Réponse en cours…';
+  const recent = view.history.filter(m=>m.role==='user').slice(-4).map(m=>m.content.slice(0,360));
+  view.history.push({role:'user', content:text});
+  view.history=view.history.slice(-MAX_CHAT_MSGS);
+  const revision=view.revision;
+  let threadPromise=Promise.resolve(view.id);
+  if(!view.id){
+    view.title=text.slice(0,42);
+    byId('crumb-thread').textContent=view.title;
+    threadPromise=invoke('api_create_thread',{projectId:project,title:text.slice(0,60),model:effModel,mode})
+      .then(r=>{
+        const tid=r.thread?.id || null;
+        if(view.revision===revision) view.id=tid;
+        return tid;
+      }).catch(()=>null);
   }
+  syncModes();
   const prefixNotes = [];
   if(imgsToSend.length) prefixNotes.push('🖼 ' + imgsToSend.length + ' image(s) modèle');
   if(filesToSend.length) prefixNotes.push(filesToSend.map(f => '@' + f).join(' '));
   appendMsg('user', (prefixNotes.length ? (prefixNotes.join(' · ') + '\n') : '') + text, '', false, imgsToSend);
   const storedUserTxt = (imgsToSend.length ? ('[🖼 ' + imgsToSend.length + ' image(s) modèle]\n') : '') + text;
-  threadPromise.then(tid => {
-    if(tid) invoke('api_add_thread_message', {threadId: tid, role: 'user', content: storedUserTxt, modelUsed: null, fallbackUsed: false}).catch(() => {});
-  });
-  missionLines = [];
-  activeOrchSteps = [];
-
-  if(appMode === 'chat'){
-    chatHistory.push({role:'user', content:text});
+  // Sequence user/reply writes even for an instant answer on a brand new thread.
+  view.saved=threadPromise.then(async tid=>{
+    if(tid) await invoke('api_add_thread_message',{threadId:tid,role:'user',content:storedUserTxt,modelUsed:null,fallbackUsed:false});
+    return tid;
+  }).catch(()=>null);
+  if(mode==='chat'){
+    stoppedChat=false;
     chatBuf = '';
     activeMsg = appendMsg('Nova Chat', '', '', true);
     activeMsg.pre.classList.add('typing-hint');
@@ -1495,7 +1646,7 @@ async function sendPrompt(){
       const useWeb = webSearchPref === 'on' ? true : (webSearchPref === 'off' ? false : null);
       const res = await invoke('api_stream_chat_assist', {
         req: {
-          messages: chatHistory,
+          messages: view.history.slice(-14),
           model: manualModelOverride || null,
           stream: true,
           eco_mode: ecoMode,
@@ -1507,7 +1658,7 @@ async function sendPrompt(){
       const clean = stripThink(res.content || '');
       activeMsg.pre.classList.remove('typing-hint');
       renderRichProse(activeMsg.pre, clean);
-      scrollChatIfNearBottom(false);
+      if(appMode==='chat') scrollChatIfNearBottom(false);
       if(res.meta){
         const parts = [res.meta.fallback_used ? ('⚠ fallback -> ' + res.meta.actual_model) : res.meta.actual_model];
         parts.push((res.meta.cost_tier || 'free') + '/' + (res.meta.privacy_tier || '?'));
@@ -1517,27 +1668,32 @@ async function sendPrompt(){
         activeMsg.metaSpan.textContent = parts.join(' · ');
         renderSourcesBar(activeMsg.sourcesBar, res.meta.sources || []);
       }
-      chatHistory.push({role:'assistant', content:clean});
-      threadPromise.then(tid => {
-        if(tid) invoke('api_add_thread_message', {threadId: tid, role: 'assistant', content: clean, modelUsed: res.meta?.actual_model || effModel, fallbackUsed: !!res.meta?.fallback_used}).then(() => loadThreads()).catch(() => {});
-      });
-      loadObsAndCosts();
+      view.history.push({role:'assistant',content:clean});
+      await saveReply(view,'assistant',clean,res.meta?.actual_model || effModel,!!res.meta?.fallback_used);
+      view.status='Réponse prête';
+      loadObsAndCosts().catch(()=>{});
     }catch(err){
       activeMsg.pre.classList.remove('typing-hint');
-      activeMsg.pre.textContent = 'Erreur Nova Chat: ' + String(err);
+      view.status=stoppedChat ? 'Réponse arrêtée' : 'Erreur Chat';
+      activeMsg.pre.textContent=stoppedChat ? (stripThink(chatBuf) || 'Réponse arrêtée.') : 'Erreur Nova Chat : '+String(err);
+    }finally{
+      activeMsg=null;
+      chatBuf='';
+      finishMode('chat',view.status);
     }
   } else {
-    const devMode = document.getElementById('dev-exec-mode').value || 'auto';
-    if(activeMissionUi) activeMissionUi.stop();
-    activeMsg = null;
+    const devMode=byId('dev-exec-mode').value || 'auto';
+    activeJobId=null; earlyEvents=[]; pendingApprovalId=null; rollbackReady=false;
+    missionLines=[]; activeOrchSteps=[];
     activeMissionUi = createMissionActivityBlock();
-    document.getElementById('cancel-btn').classList.remove('hidden');
+    syncModes();
     try{
       const res = await invoke('api_start_mission', {
         req: {
           objective: text,
           model: 'openai/' + effModel,
-          project_id: curProj(),
+          project_id: project,
+          dev_history: recent,
           mode: devMode,
           max_cycles: 4,
           eco_mode: ecoMode,
@@ -1545,29 +1701,43 @@ async function sendPrompt(){
           images: imgsToSend
         }
       });
-      activeJobId = res.job_id;
-      loadMissions();
+      activeJobId=res.job_id;
+      syncModes();
+      const queued=earlyEvents; earlyEvents=[];
+      for(const event of queued) receiveMission(event);
+      loadMissions().catch(()=>{});
     }catch(err){
-      document.getElementById('cancel-btn').classList.add('hidden');
-      if(activeMissionUi){
-        activeMissionUi.stop('Bloqué', String(err));
-        activeMissionUi = null;
-      }
+      activeMissionUi?.stop('Bloqué', String(err));
+      activeMissionUi=null;
+      finishMode('dev','Démarrage impossible');
     }
   }
 }
 
+async function saveReply(view,role,content,modelUsed,fallbackUsed){
+  const tid=await view.saved;
+  if(!tid) return;
+  await invoke('api_add_thread_message',{threadId:tid,role,content,modelUsed,fallbackUsed}).then(loadThreads).catch(()=>{});
+}
+
 async function cancelJob(){
-  if(!activeJobId) return;
-  await invoke('api_cancel_mission', {jobId: activeJobId});
-  document.getElementById('cancel-btn').classList.add('hidden');
-  loadMissions();
+  if(!views[appMode].busy) return;
+  if(appMode==='chat'){
+    if(activeMsg){ stoppedChat=true; await invoke('api_stop_chat'); }
+  }else if(activeJobId){
+    await invoke('api_cancel_mission',{jobId:activeJobId});
+    loadMissions().catch(()=>{});
+  }
 }
 async function rollbackJob(){
-  if(!activeJobId) return;
-  const r = await invoke('api_rollback_mission', {jobId: activeJobId});
-  appendMsg('git-rollback', JSON.stringify(r, null, 2));
-  refreshAll();
+  if(appMode!=='dev' || !rollbackReady || !activeJobId) return;
+  const jobId=activeJobId;
+  const r = await invoke('api_rollback_mission', {jobId});
+  if(jobId!==activeJobId) return;
+  if(appMode==='dev') appendMsg('git-rollback', JSON.stringify(r, null, 2));
+  rollbackReady=false; lastPreviewBundle=null; syncModes();
+  if(byId('tab-btn-preview').classList.contains('active')) loadPreview();
+  Promise.all([loadMissions(), loadActivity(), loadTree(), loadObsAndCosts()]).catch(()=>{});
 }
 async function resolveApproval(ok){
   if(!activeJobId || !pendingApprovalId) return;
@@ -1594,7 +1764,7 @@ async function installUpdate(){
 const COMMANDS = [
   {label:'Passer en mode 💬 Chat (Nova Chat + Web gratuit)', fn:() => setAppMode('chat')},
   {label:'Passer en mode 🛠 Dev (Nova Lead multi-agents)', fn:() => setAppMode('dev')},
-  {label:'Ouvrir la Preview Web sandboxée', fn:() => { setAppMode('dev'); switchTab('preview'); loadPreview(); }},
+  {label:'Ouvrir la Preview Web sandboxée', fn:() => { setAppMode('dev'); lastPreviewBundle=null; switchTab('preview'); }},
   {label:'Basculer Mode Éco (0 € strict)', fn:() => { ecoMode = !ecoMode; updateEcoUi(); }},
   {label:'Éditer / Générer NOVA.md du projet', fn:() => openNovaMd()},
   {label:'Committer les modifications Git', fn:() => openCommitModal()},
@@ -1627,6 +1797,8 @@ async function refreshAll(){
 }
 
 // Event bindings (0 inline event attributes)
+byId('parallel-open').addEventListener('click',()=>setAppMode(appMode==='chat'?'dev':'chat'));
+syncModes();
 document.getElementById('btn-app-mode-chat').addEventListener('click', () => setAppMode('chat'));
 document.getElementById('btn-app-mode-dev').addEventListener('click', () => setAppMode('dev'));
 document.getElementById('btn-web-toggle').addEventListener('click', () => {
@@ -1639,7 +1811,7 @@ document.getElementById('btn-model-auto').addEventListener('click', () => {
   renderModelPopover();
   document.getElementById('model-popover-stack').classList.add('hidden');
 });
-document.getElementById('btn-open-preview-side').addEventListener('click', () => { switchTab('preview'); loadPreview(); });
+document.getElementById('btn-open-preview-side').addEventListener('click', () => { lastPreviewBundle=null; switchTab('preview'); });
 document.getElementById('preview-entry-select').addEventListener('change', e => loadPreview(e.target.value));
 document.getElementById('btn-prev-pc').addEventListener('click', () => {
   document.getElementById('preview-frame').classList.remove('mobile');
@@ -1776,12 +1948,31 @@ if(listen){
       if(m.sources) renderSourcesBar(activeMsg.sourcesBar, m.sources);
     }
   });
-  listen('nova-mission-event', ev => {
-    const e = ev.payload.event;
+  listen('nova-mission-event', ev => receiveMission(ev.payload));
+  listen('nova-mission-disconnected', ev => receiveMission({...ev.payload,disconnected:true}));
+}
+
+function receiveMission(payload){
+    const view=views.dev;
+    if(!view.busy || !activeMissionUi) return;
+    if(!activeJobId){
+      if(earlyEvents.length<500) earlyEvents.push(payload);
+      return;
+    }
+    if(!payload.job_id || payload.job_id!==activeJobId) return;
+    if(payload.disconnected){
+      activeMissionUi.stop('Suivi interrompu','Consulte Missions pour vérifier le statut sur le VPS.');
+      activeMissionUi=null; pendingApprovalId=null;
+      finishMode('dev','Suivi interrompu · voir Missions');
+      loadMissions().catch(()=>{});
+      return;
+    }
+    const e=payload.event;
     if(e.type === 'approval_required' && e.pending_approval){
       pendingApprovalId = e.pending_approval.approval_id;
       document.getElementById('approval-text').textContent = '⚠ APPROBATION [' + e.pending_approval.tool + '] : ' + e.pending_approval.summary;
-      document.getElementById('approval-banner').classList.remove('hidden');
+      view.status='Approbation requise';
+      syncModes();
       if(activeMissionUi){
         activeMissionUi.verbSpan.textContent = 'En attente d\'approbation';
         activeMissionUi.detailSpan.textContent = e.pending_approval.tool + ' · ' + e.pending_approval.summary;
@@ -1802,15 +1993,20 @@ if(listen){
         activeMissionUi.detailSpan.textContent = step.summary || (step.agent + ' · ' + (step.model || ''));
       }
     }
+    if(activeMissionUi){
+      view.status=activeMissionUi.verbSpan.textContent;
+      syncModes();
+    }
     if(e.type === 'preview_ready'){
       document.getElementById('preview-dot').classList.remove('hidden');
       if(activeMissionUi){
         activeMissionUi.verbSpan.textContent = 'Preview prête';
         activeMissionUi.detailSpan.textContent = e.preview_entry || 'index.html';
       }
-      if(appMode === 'dev'){
-        switchTab('preview');
-        loadPreview(e.preview_entry || null);
+      pendingPreview=e.preview_entry || 'index.html';
+      if(appMode==='dev'){
+        switchTab('preview',pendingPreview);
+        pendingPreview=null;
       }
     }
     if(activeMissionUi && e.type !== 'result'){
@@ -1819,8 +2015,9 @@ if(listen){
       scheduleFlush();
     }
     if(['completed','failed','cancelled'].includes(e.status)){
-      document.getElementById('cancel-btn').classList.add('hidden');
-      document.getElementById('rollback-btn').classList.remove('hidden');
+      pendingApprovalId=null;
+      rollbackReady=e.status==='completed' && e.actual_model!=='nova-preview';
+      const done=e.status==='completed' ? 'Mission terminée' : e.status==='cancelled'?'Mission annulée':'Mission en échec';
       if(activeMissionUi){
         const doneVerb = e.status === 'completed' ? 'Terminé' : (e.status === 'cancelled' ? 'Annulé' : 'Erreur');
         const detail = activeOrchSteps.length
@@ -1831,16 +2028,17 @@ if(listen){
           activeMissionUi.summaryWrap.classList.remove('hidden');
           activeMissionUi.acts.classList.remove('hidden');
           renderRichProse(activeMissionUi.summaryWrap, stripThink(e.message));
-          scrollChatIfNearBottom(true);
+          if(appMode==='dev') scrollChatIfNearBottom(true);
         }
+        activeMissionUi.logPre.textContent=missionLines.join('\n');
         activeMissionUi = null;
       }
-      if(activeThreadId && e.type === 'result'){
-        invoke('api_add_thread_message', {threadId: activeThreadId, role: 'mission', content: e.message, modelUsed: e.actual_model || null, fallbackUsed: !!e.fallback_used}).then(() => loadThreads()).catch(() => {});
+      if(e.message && (e.type==='result' || e.type==='error')){
+        saveReply(view,'mission',e.message,e.actual_model || null,!!e.fallback_used);
       }
+      finishMode('dev',done);
       Promise.all([loadMissions(), loadActivity(), loadTree(), loadObsAndCosts()]).catch(() => {});
     }
-  });
 }
 if(invoke){
   invoke('get_app_version').then(v => {

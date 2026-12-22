@@ -144,6 +144,8 @@ pub struct CreateMissionRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub context_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dev_history: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
 }
 

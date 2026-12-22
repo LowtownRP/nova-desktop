@@ -44,7 +44,7 @@ struct DesktopState {
     client: Mutex<Option<NovaClient>>,
     profile: Mutex<ConnectionProfile>,
     tunnel: Arc<ManagedSshTunnel>,
-    stream_cancel: Mutex<Option<watch::Sender<bool>>>,
+    chat_cancel: Mutex<Option<watch::Sender<bool>>>,
 }
 
 fn save_keyring(user: &str, value: &str) -> Result<(), String> {
@@ -521,14 +521,14 @@ async fn api_start_mission(
     let created = c.create_mission(&req).await.map_err(|e| e.to_string())?;
     let job_id = created.job_id.clone();
 
-    let (tx, rx) = watch::channel(false);
-    *state.stream_cancel.lock().await = Some(tx);
-
+    // Mission cancellation goes through the server. Keep listening for its final event.
     let app_clone = app.clone();
     let jid_clone = job_id.clone();
     tokio::spawn(async move {
-        let _ = c
-            .stream_mission_events(&jid_clone, Some(rx), |ev| {
+        let mut finished = false;
+        let result = c
+            .stream_mission_events(&jid_clone, None, |ev| {
+                finished |= matches!(ev.status.as_str(), "completed" | "failed" | "cancelled");
                 let _ = app_clone.emit("nova-mission-event", json!({"job_id": jid_clone, "event": ev}));
                 if ev.ev_type == "approval_required" {
                     let _ = app_clone
@@ -547,6 +547,9 @@ async fn api_start_mission(
                 }
             })
             .await;
+        if !finished || result.is_err() {
+            let _ = app_clone.emit("nova-mission-disconnected", json!({"job_id": jid_clone}));
+        }
     });
 
     serde_json::to_value(created).map_err(|e| e.to_string())
@@ -554,9 +557,6 @@ async fn api_start_mission(
 
 #[tauri::command]
 async fn api_cancel_mission(state: State<'_, DesktopState>, job_id: String) -> Result<Value, String> {
-    if let Some(tx) = state.stream_cancel.lock().await.take() {
-        let _ = tx.send(true);
-    }
     let c = current_client(&state).await?;
     c.cancel_mission(&job_id).await.map_err(|e| e.to_string())
 }
@@ -581,6 +581,14 @@ async fn api_rollback_mission(state: State<'_, DesktopState>, job_id: String) ->
 }
 
 #[tauri::command]
+async fn api_stop_chat(state: State<'_, DesktopState>) -> Result<(), String> {
+    if let Some(tx) = state.chat_cancel.lock().await.take() {
+        let _ = tx.send(true);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn api_stream_chat(
     app: AppHandle,
     state: State<'_, DesktopState>,
@@ -588,7 +596,7 @@ async fn api_stream_chat(
 ) -> Result<Value, String> {
     let c = current_client(&state).await?;
     let (tx, rx) = watch::channel(false);
-    *state.stream_cancel.lock().await = Some(tx);
+    *state.chat_cancel.lock().await = Some(tx);
     let app_meta = app.clone();
     let app_delta = app.clone();
     let res = c
@@ -615,7 +623,7 @@ async fn api_stream_chat_assist(
 ) -> Result<Value, String> {
     let c = current_client(&state).await?;
     let (tx, rx) = watch::channel(false);
-    *state.stream_cancel.lock().await = Some(tx);
+    *state.chat_cancel.lock().await = Some(tx);
     let app_status = app.clone();
     let app_meta = app.clone();
     let app_delta = app.clone();
@@ -747,7 +755,7 @@ pub fn run() {
         client: Mutex::new(None),
         profile: Mutex::new(ConnectionProfile::default()),
         tunnel: ManagedSshTunnel::new(),
-        stream_cancel: Mutex::new(None),
+        chat_cancel: Mutex::new(None),
     };
 
     tauri::Builder::default()
@@ -806,6 +814,7 @@ pub fn run() {
             api_cancel_mission,
             api_approve_mission,
             api_rollback_mission,
+            api_stop_chat,
             api_stream_chat,
             api_stream_chat_assist,
             api_web_search,

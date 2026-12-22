@@ -7,6 +7,23 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 use tokio::sync::watch;
 
+
+/// Preserve UTF-8 bytes split between HTTP chunks, especially in French text.
+#[derive(Default)]
+struct EventLines(Vec<u8>);
+
+impl EventLines {
+    fn push(&mut self, data: &[u8]) {
+        self.0.extend_from_slice(data);
+    }
+    fn next_line(&mut self) -> Option<String> {
+        let newline = self.0.iter().position(|&b| b == b'\n')?;
+        let text = String::from_utf8_lossy(&self.0[..newline]).trim().to_owned();
+        self.0.drain(..=newline);
+        Some(text)
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum NovaError {
     #[error("Erreur réseau HTTP: {0}")]
@@ -43,11 +60,11 @@ impl NovaClient {
     pub fn new(cfg: NovaClientConfig) -> Result<Self, NovaError> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
-            .user_agent("Nova-Client/0.9.0")
+            .user_agent("Nova-Client/0.9.1")
             .build()?;
         let stream_http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .user_agent("Nova-Client/0.9.0")
+            .user_agent("Nova-Client/0.9.1")
             .build()?;
         Ok(Self {
             base_url: cfg.base_url.trim_end_matches('/').to_string(),
@@ -434,14 +451,14 @@ impl NovaClient {
         };
 
         let mut stream = resp.bytes_stream();
-        let mut buf = String::new();
+        let mut buf = EventLines::default();
         let mut full = String::new();
 
         loop {
             let next_chunk = if let Some(rx) = cancel_rx.as_mut() {
                 tokio::select! {
-                    _ = rx.changed() => {
-                        if *rx.borrow() {
+                    changed = rx.changed() => {
+                        if changed.is_err() || *rx.borrow() {
                             return Err(NovaError::Cancelled);
                         }
                         continue;
@@ -454,10 +471,8 @@ impl NovaClient {
 
             let Some(item) = next_chunk else { break };
             let bytes = item?;
-            buf.push_str(&String::from_utf8_lossy(&bytes));
-            while let Some(pos) = buf.find('\n') {
-                let line = buf[..pos].trim().to_string();
-                buf.drain(..=pos);
+            buf.push(&bytes);
+            while let Some(line) = buf.next_line() {
                 let Some(payload) = line.strip_prefix("data: ") else { continue };
                 if payload == "[DONE]" {
                     return Ok(ChatAssistResult { content: full, meta });
@@ -566,14 +581,14 @@ impl NovaClient {
         };
 
         let mut stream = resp.bytes_stream();
-        let mut buf = String::new();
+        let mut buf = EventLines::default();
         let mut full = String::new();
 
         loop {
             let next_chunk = if let Some(rx) = cancel_rx.as_mut() {
                 tokio::select! {
-                    _ = rx.changed() => {
-                        if *rx.borrow() {
+                    changed = rx.changed() => {
+                        if changed.is_err() || *rx.borrow() {
                             return Err(NovaError::Cancelled);
                         }
                         continue;
@@ -586,10 +601,8 @@ impl NovaClient {
 
             let Some(item) = next_chunk else { break };
             let bytes = item?;
-            buf.push_str(&String::from_utf8_lossy(&bytes));
-            while let Some(pos) = buf.find('\n') {
-                let line = buf[..pos].trim().to_string();
-                buf.drain(..=pos);
+            buf.push(&bytes);
+            while let Some(line) = buf.next_line() {
                 let Some(payload) = line.strip_prefix("data: ") else { continue };
                 if payload == "[DONE]" {
                     return Ok(ChatStreamResult { content: full, meta });
@@ -661,14 +674,14 @@ impl NovaClient {
             }
 
             let mut stream = resp.bytes_stream();
-            let mut buf = String::new();
+            let mut buf = EventLines::default();
             let mut finished = false;
 
             loop {
                 let next_chunk = if let Some(rx) = cancel_rx.as_mut() {
                     tokio::select! {
-                        _ = rx.changed() => {
-                            if *rx.borrow() {
+                        changed = rx.changed() => {
+                            if changed.is_err() || *rx.borrow() {
                                 return Err(NovaError::Cancelled);
                             }
                             continue;
@@ -684,10 +697,8 @@ impl NovaClient {
                 let Ok(bytes) = item else {
                     break;
                 };
-                buf.push_str(&String::from_utf8_lossy(&bytes));
-                while let Some(pos) = buf.find('\n') {
-                    let line = buf[..pos].trim().to_string();
-                    buf.drain(..=pos);
+                buf.push(&bytes);
+                while let Some(line) = buf.next_line() {
                     let Some(data) = line.strip_prefix("data: ") else { continue };
                     if let Ok(ev) = serde_json::from_str::<MissionEvent>(data) {
                         let done = matches!(ev.status.as_str(), "completed" | "failed" | "cancelled");
@@ -727,6 +738,17 @@ fn encode_q(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::workspace::WorkspaceBackend;
+
+    #[test]
+    fn french_stream_keeps_split_utf8() {
+        let mut lines = EventLines::default();
+        for b in "data: cœur animé 🐱\r\ndata: [DONE]\n".bytes() {
+            lines.push(&[b]);
+        }
+        assert_eq!(lines.next_line().as_deref(), Some("data: cœur animé 🐱"));
+        assert_eq!(lines.next_line().as_deref(), Some("data: [DONE]"));
+        assert!(lines.next_line().is_none());
+    }
 
     #[test]
     fn test_query_encoding_and_local_v1_guard() {
@@ -848,6 +870,7 @@ mod tests {
                 eco_mode: Some(true),
                 allow_paid_override: None,
                 context_files: Vec::new(),
+                dev_history: Vec::new(),
                 images: Vec::new(),
             })
             .await
