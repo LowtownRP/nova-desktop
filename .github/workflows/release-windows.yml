@@ -67,10 +67,9 @@ jobs:
           cargo clippy -p nova-client --all-targets -- -D warnings
           cargo clippy -p nova-desktop --all-targets -- -D warnings
 
-      - name: Install Tauri CLI v2 (prebuilt)
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-tauri@2
+      - name: Install Tauri CLI v2 (prebuilt native binary via npm)
+        shell: pwsh
+        run: npm install -g "@tauri-apps/cli@2"
 
       - name: Build Windows NSIS .exe installer
         shell: pwsh
@@ -86,7 +85,7 @@ jobs:
 
           Push-Location "apps/nova-desktop/src-tauri"
           try {
-            cargo tauri build --bundles nsis
+            tauri build --bundles nsis
           } finally {
             Pop-Location
           }
