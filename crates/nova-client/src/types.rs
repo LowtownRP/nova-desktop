@@ -29,6 +29,12 @@ pub struct ModelStatusItem {
     #[serde(default)]
     pub kind: String,
     #[serde(default)]
+    pub cost_tier: String,
+    #[serde(default)]
+    pub privacy_tier: String,
+    #[serde(default)]
+    pub eco_allowed: bool,
+    #[serde(default)]
     pub status: String,
     #[serde(default)]
     pub actual_model: String,
@@ -45,6 +51,12 @@ pub struct ModelsStatusResponse {
     pub probed_at: String,
     #[serde(default)]
     pub openrouter_active: bool,
+    #[serde(default)]
+    pub eco_mode_default: bool,
+    #[serde(default)]
+    pub hard_floor_usd: f64,
+    #[serde(default)]
+    pub floor_triggered: bool,
     #[serde(default)]
     pub models: Vec<ModelStatusItem>,
 }
@@ -117,6 +129,10 @@ pub struct CreateMissionRequest {
     pub max_cycles: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval_timeout_secs: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eco_mode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_paid_override: Option<bool>,
 }
 
 fn default_cycles() -> u8 {
@@ -214,6 +230,12 @@ pub struct ChatStreamRequest {
     pub messages: Vec<ChatMessage>,
     #[serde(default = "default_true")]
     pub stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eco_mode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_paid_override: Option<bool>,
 }
 
 fn default_true() -> bool {
@@ -227,6 +249,12 @@ pub struct ChatStreamMeta {
     #[serde(default)]
     pub actual_group: String,
     pub fallback_used: bool,
+    #[serde(default)]
+    pub cost_tier: String,
+    #[serde(default)]
+    pub privacy_tier: String,
+    #[serde(default)]
+    pub secrets_redacted: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

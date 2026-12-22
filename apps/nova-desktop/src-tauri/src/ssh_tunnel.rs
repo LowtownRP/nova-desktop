@@ -2,8 +2,9 @@ use serde::{Deserialize, Serialize};
 use std::{
     process::Stdio,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
+use tauri::{AppHandle, Emitter};
 use tokio::{
     io::AsyncReadExt,
     process::{Child, Command},
@@ -22,9 +23,10 @@ pub struct SshTunnelConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TunnelStatus {
     pub active: bool,
-    pub state: String,
+    pub state: String, // "stopped" | "connecting" | "connected" | "reconnecting" | "error"
     pub local_url: Option<String>,
     pub last_error: Option<String>,
+    pub reconnect_attempts: u32,
 }
 
 fn validate_ssh_field(label: &str, value: &str) -> Result<String, String> {
@@ -64,6 +66,21 @@ fn format_ssh_error(exit: std::process::ExitStatus, stderr_raw: &str) -> String 
     }
 }
 
+fn emit_status(app: &Option<AppHandle>, st: &TunnelStatus) {
+    if let Some(a) = app {
+        let _ = a.emit("nova-tunnel-status", st);
+    }
+}
+
+async fn probe_local_port(port: u16) -> bool {
+    tokio::time::timeout(
+        Duration::from_millis(800),
+        tokio::net::TcpStream::connect(("127.0.0.1", port)),
+    )
+    .await
+    .is_ok_and(|r| r.is_ok())
+}
+
 pub struct ManagedSshTunnel {
     child: Mutex<Option<Child>>,
     status: Mutex<TunnelStatus>,
@@ -79,6 +96,7 @@ impl ManagedSshTunnel {
                 state: "stopped".into(),
                 local_url: None,
                 last_error: None,
+                reconnect_attempts: 0,
             }),
             stop_flag: Mutex::new(false),
         })
@@ -98,12 +116,19 @@ impl ManagedSshTunnel {
             state: "stopped".into(),
             local_url: None,
             last_error: None,
+            reconnect_attempts: 0,
         };
     }
 
-    /// Starts an auto-reconnecting SSH local port forward using the dedicated restricted user (`nova-tunnel` by default)
-    /// and the user's Windows SSH key / ssh-agent (no console window via CREATE_NO_WINDOW, no shell/PTY via `-N -T`).
-    pub async fn start(self: Arc<Self>, cfg: SshTunnelConfig) -> Result<String, String> {
+    /// Starts an auto-reconnecting SSH local port forward resilient to Windows sleep/wake and Wi-Fi drops:
+    /// - Fast keepalive (`ServerAliveInterval=15`, `ServerAliveCountMax=2`, `TCPKeepAlive=yes`, `ConnectTimeout=8`)
+    /// - Detects Windows standby wall-clock jumps and dead local forward sockets to kill zombie `ssh.exe` cleanly
+    /// - Bounded exponential backoff (`1s -> 2s -> 4s -> 8s -> 15s` cap) with live `nova-tunnel-status` UI events.
+    pub async fn start(
+        self: Arc<Self>,
+        cfg: SshTunnelConfig,
+        app: Option<AppHandle>,
+    ) -> Result<String, String> {
         let host = validate_ssh_field("Hôte", &cfg.host)?;
         let user = validate_ssh_field("Utilisateur", &cfg.user)?;
         let validated = SshTunnelConfig {
@@ -120,14 +145,19 @@ impl ManagedSshTunnel {
         let cfg_clone = validated.clone();
 
         tokio::spawn(async move {
+            let mut backoff_secs: u64 = 1;
+            let mut attempts: u32 = 0;
+
             loop {
                 if *mgr.stop_flag.lock().await {
                     break;
                 }
                 {
                     let mut st = mgr.status.lock().await;
-                    st.state = "connecting".into();
+                    st.state = if attempts == 0 { "connecting" } else { "reconnecting" }.into();
                     st.local_url = Some(format!("http://127.0.0.1:{}", cfg_clone.local_port));
+                    st.reconnect_attempts = attempts;
+                    emit_status(&app, &st);
                 }
 
                 let mut cmd = Command::new("ssh");
@@ -136,9 +166,10 @@ impl ManagedSshTunnel {
                     "-T",
                     "-o", "BatchMode=yes",
                     "-o", "ExitOnForwardFailure=yes",
-                    "-o", "ServerAliveInterval=30",
-                    "-o", "ServerAliveCountMax=3",
-                    "-o", "ConnectTimeout=10",
+                    "-o", "TCPKeepAlive=yes",
+                    "-o", "ServerAliveInterval=15",
+                    "-o", "ServerAliveCountMax=2",
+                    "-o", "ConnectTimeout=8",
                     "-o", "StrictHostKeyChecking=accept-new",
                     "-p", &cfg_clone.ssh_port.to_string(),
                     "-L", &format!("127.0.0.1:{}:127.0.0.1:{}", cfg_clone.local_port, cfg_clone.remote_port),
@@ -148,33 +179,32 @@ impl ManagedSshTunnel {
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped());
 
-                // tokio::process::Command exposes inherent creation_flags on Windows (no CommandExt import needed)
                 #[cfg(windows)]
                 {
                     const CREATE_NO_WINDOW: u32 = 0x08000000;
                     cmd.creation_flags(CREATE_NO_WINDOW);
                 }
 
+                let spawn_started = Instant::now();
                 match cmd.spawn() {
                     Ok(mut child) => {
                         let mut stderr_pipe = child.stderr.take();
                         *mgr.child.lock().await = Some(child);
-                        {
-                            let mut st = mgr.status.lock().await;
-                            st.active = true;
-                            st.state = "connected".into();
-                            st.last_error = None;
-                        }
-                        loop {
-                            tokio::time::sleep(Duration::from_millis(500)).await;
+
+                        // Wait briefly for port to bind before marking connected
+                        let mut bound = false;
+                        for _ in 0..32 {
                             if *mgr.stop_flag.lock().await {
                                 break;
                             }
-                            let mut guard = mgr.child.lock().await;
-                            let Some(c) = guard.as_mut() else {
+                            if probe_local_port(cfg_clone.local_port).await {
+                                bound = true;
                                 break;
-                            };
-                            if let Ok(Some(exit)) = c.try_wait() {
+                            }
+                            let mut guard = mgr.child.lock().await;
+                            if let Some(c) = guard.as_mut()
+                                && let Ok(Some(exit)) = c.try_wait()
+                            {
                                 *guard = None;
                                 drop(guard);
                                 let mut err_txt = String::new();
@@ -182,35 +212,132 @@ impl ManagedSshTunnel {
                                     let _ = se.read_to_string(&mut err_txt).await;
                                 }
                                 let msg = format_ssh_error(exit, &err_txt);
+                                attempts = attempts.saturating_add(1);
                                 let mut st = mgr.status.lock().await;
                                 st.active = false;
                                 st.state = "reconnecting".into();
                                 st.last_error = Some(msg);
+                                st.reconnect_attempts = attempts;
+                                emit_status(&app, &st);
                                 break;
                             }
+                            drop(guard);
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+
+                        if bound {
+                            {
+                                let mut st = mgr.status.lock().await;
+                                st.active = true;
+                                st.state = "connected".into();
+                                st.last_error = None;
+                                st.reconnect_attempts = 0;
+                                emit_status(&app, &st);
+                            }
+
+                            let mut last_wall = SystemTime::now();
+                            let mut last_mono = Instant::now();
+                            let mut tick_count: u32 = 0;
+
+                            loop {
+                                tokio::time::sleep(Duration::from_secs(2)).await;
+                                if *mgr.stop_flag.lock().await {
+                                    break;
+                                }
+
+                                // Reset backoff after stable connection (>15s)
+                                if spawn_started.elapsed() > Duration::from_secs(15) {
+                                    backoff_secs = 1;
+                                    attempts = 0;
+                                }
+
+                                // Detect Windows sleep/hibernate wall-clock jump (>15s drift vs monotonic clock)
+                                let now_wall = SystemTime::now();
+                                let now_mono = Instant::now();
+                                let wall_delta = now_wall
+                                    .duration_since(last_wall)
+                                    .unwrap_or(Duration::ZERO);
+                                let mono_delta = now_mono.saturating_duration_since(last_mono);
+                                last_wall = now_wall;
+                                last_mono = now_mono;
+                                let woke_from_sleep =
+                                    wall_delta > mono_delta.saturating_add(Duration::from_secs(15));
+
+                                // Check local forward liveness every 6s or immediately after wake from sleep
+                                tick_count = tick_count.wrapping_add(1);
+                                let socket_dead = if woke_from_sleep || tick_count.is_multiple_of(3) {
+                                    !probe_local_port(cfg_clone.local_port).await
+                                } else {
+                                    false
+                                };
+
+                                if woke_from_sleep || socket_dead {
+                                    if let Some(mut c) = mgr.child.lock().await.take() {
+                                        let _ = c.kill().await;
+                                    }
+                                    attempts = attempts.saturating_add(1);
+                                    backoff_secs = 1; // Fast reconnect immediately after wake/drop
+                                    let mut st = mgr.status.lock().await;
+                                    st.active = false;
+                                    st.state = "reconnecting".into();
+                                    st.last_error = Some(if woke_from_sleep {
+                                        "Reprise après mise en veille Windows — reconnexion SSH automatique...".into()
+                                    } else {
+                                        "Socket tunnel SSH mort détecté (coupure réseau/Wi-Fi) — reconnexion...".into()
+                                    });
+                                    st.reconnect_attempts = attempts;
+                                    emit_status(&app, &st);
+                                    break;
+                                }
+
+                                let mut guard = mgr.child.lock().await;
+                                let Some(c) = guard.as_mut() else {
+                                    break;
+                                };
+                                if let Ok(Some(exit)) = c.try_wait() {
+                                    *guard = None;
+                                    drop(guard);
+                                    let mut err_txt = String::new();
+                                    if let Some(mut se) = stderr_pipe.take() {
+                                        let _ = se.read_to_string(&mut err_txt).await;
+                                    }
+                                    let msg = format_ssh_error(exit, &err_txt);
+                                    attempts = attempts.saturating_add(1);
+                                    let mut st = mgr.status.lock().await;
+                                    st.active = false;
+                                    st.state = "reconnecting".into();
+                                    st.last_error = Some(msg);
+                                    st.reconnect_attempts = attempts;
+                                    emit_status(&app, &st);
+                                    break;
+                                }
+                            }
+                        } else if let Some(mut c) = mgr.child.lock().await.take() {
+                            let _ = c.kill().await;
                         }
                     }
                     Err(e) => {
+                        attempts = attempts.saturating_add(1);
                         let mut st = mgr.status.lock().await;
                         st.active = false;
                         st.state = "error".into();
                         st.last_error = Some(format!("Impossible de lancer ssh.exe: {e}"));
+                        st.reconnect_attempts = attempts;
+                        emit_status(&app, &st);
                     }
                 }
 
                 if *mgr.stop_flag.lock().await {
                     break;
                 }
-                tokio::time::sleep(Duration::from_secs(3)).await;
+                tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+                backoff_secs = (backoff_secs * 2).min(15);
             }
         });
 
-        // Wait up to 10s for local port forward to open, surfacing immediate SSH stderr errors to the UI
+        // Wait up to 10s for initial local port forward, surfacing immediate SSH stderr errors to the UI
         for _ in 0..40 {
-            if tokio::net::TcpStream::connect(("127.0.0.1", validated.local_port))
-                .await
-                .is_ok()
-            {
+            if probe_local_port(validated.local_port).await {
                 return Ok(local_url);
             }
             let st = self.status().await;

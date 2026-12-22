@@ -43,11 +43,11 @@ impl NovaClient {
     pub fn new(cfg: NovaClientConfig) -> Result<Self, NovaError> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
-            .user_agent("Nova-Client/0.5.1")
+            .user_agent("Nova-Client/0.6.0")
             .build()?;
         let stream_http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .user_agent("Nova-Client/0.5.1")
+            .user_agent("Nova-Client/0.6.0")
             .build()?;
         Ok(Self {
             base_url: cfg.base_url.trim_end_matches('/').to_string(),
@@ -143,7 +143,7 @@ impl NovaClient {
             qs.push("refresh=1");
         }
         if probe_all {
-            qs.push("probe=all");
+            qs.push("probe=free");
         }
         let path = if qs.is_empty() {
             "/api/models/status".to_string()
@@ -281,6 +281,10 @@ impl NovaClient {
         self.get_json("/api/observability").await
     }
 
+    pub async fn observability_projects(&self) -> Result<Value, NovaError> {
+        self.get_json("/api/observability/projects").await
+    }
+
     /// Streams SSE chunks from `/api/chat/stream`, returning content + real responding model / fallback metadata.
     pub async fn stream_chat_with_meta<F, M>(
         &self,
@@ -329,6 +333,24 @@ impl NovaClient {
                 .get("x-nova-fallback-used")
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v == "true"),
+            cost_tier: resp
+                .headers()
+                .get("x-nova-cost-tier")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string(),
+            privacy_tier: resp
+                .headers()
+                .get("x-nova-privacy-tier")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string(),
+            secrets_redacted: resp
+                .headers()
+                .get("x-nova-secrets-redacted")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0),
         };
 
         let mut stream = resp.bytes_stream();
@@ -520,11 +542,16 @@ mod tests {
 
         let models = client.models().await.unwrap();
         assert!(models.data.iter().any(|m| m.id == "fast-local"));
-        assert!(models.data.iter().any(|m| m.id == "coder-open"));
-        assert!(models.data.iter().any(|m| m.id == "audit-open"));
+        assert!(models.data.iter().any(|m| m.id == "coder-free"));
+        assert!(models.data.iter().any(|m| m.id == "audit-free"));
+        assert!(models.data.iter().any(|m| m.id == "fast-free"));
 
         let st = client.models_status(false, false).await.unwrap();
         assert!(st.ok && !st.models.is_empty());
+        assert!(st.models.iter().any(|m| m.id == "coder-free" && m.cost_tier == "free"));
+
+        let proj_obs = client.observability_projects().await.unwrap();
+        assert_eq!(proj_obs["ok"], true);
 
         let projects = client.projects().await.unwrap();
         assert!(projects.ok);
@@ -561,9 +588,12 @@ mod tests {
                     model: "fast-local".into(),
                     messages: vec![ChatMessage {
                         role: "user".into(),
-                        content: "Réponds uniquement OK_NOVA_V04".into(),
+                        content: "Réponds uniquement OK_NOVA_V06".into(),
                     }],
                     stream: true,
+                    project_id: Some("default".into()),
+                    eco_mode: Some(true),
+                    allow_paid_override: None,
                 },
                 None,
                 |_| {},
@@ -577,12 +607,14 @@ mod tests {
         // Live async mission create + SSE stream + immediate cancel
         let created = client
             .create_mission(&CreateMissionRequest {
-                objective: "Test annulation nova-client v0.4".into(),
+                objective: "Test annulation nova-client v0.6".into(),
                 model: Some("openai/fast-local".into()),
                 project_id: "default".into(),
                 mode: "plan".into(),
                 max_cycles: 1,
                 approval_timeout_secs: Some(30),
+                eco_mode: Some(true),
+                allow_paid_override: None,
             })
             .await
             .unwrap();
