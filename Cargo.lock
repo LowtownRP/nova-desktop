@@ -2100,7 +2100,7 @@ dependencies = [
 
 [[package]]
 name = "nova-client"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2113,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "nova-desktop"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "keyring",
  "nova-client",
