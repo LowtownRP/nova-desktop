@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v0.8.2</title>
+<title>Nova Desktop v0.9.0</title>
 <style>
   /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
@@ -107,8 +107,13 @@
   .composer-outer{padding:6px 20px 14px;flex-shrink:0;position:relative}
   .composer-card{max-width:820px;margin:0 auto;background:var(--elev);border:1px solid var(--border2);border-radius:14px;padding:10px 12px 8px;display:flex;flex-direction:column;gap:7px;position:relative}
   .composer-card:focus-within{border-color:#3b4254}
+  .composer-card.drag-over{border-color:var(--accent);background:#121824}
   .chips-bar{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
   .chip{display:inline-flex;align-items:center;gap:5px;background:var(--elev2);border:1px solid var(--border2);border-radius:99px;padding:2px 8px;font-size:11px;font-family:var(--mono);color:var(--sec)}
+  .img-chip{display:inline-flex;align-items:center;gap:6px;background:var(--elev2);border:1px solid var(--border2);border-radius:10px;padding:3px 7px 3px 3px;font-size:11px;font-family:var(--mono);color:var(--sec)}
+  .img-chip img{width:28px;height:28px;object-fit:cover;border-radius:6px;display:block}
+  .msg-imgs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:7px}
+  .msg-imgs img{max-width:180px;max-height:120px;border-radius:8px;border:1px solid var(--border2);object-fit:cover;display:block}
   .chip-x{cursor:pointer;color:var(--muted);font-weight:700}
   .chip-x:hover{color:var(--err)}
   .composer-ta{width:100%;min-height:46px;max-height:150px;background:transparent;border:none;outline:none;resize:none;color:var(--text);font-size:13px;line-height:1.45;padding:2px 2px}
@@ -182,9 +187,9 @@
 <body>
 
 <!-- Modals -->
-<div id="setup-modal" class="modal">
+<div id="setup-modal" class="modal hidden">
   <div class="modal-box" style="width:450px">
-    <div class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.8.2 — Connexion VPS</div>
+    <div class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.9.0 — Connexion VPS</div>
     <div style="font-size:12px;color:var(--muted)">Profil &amp; token chiffrés dans Windows Credential Manager (aucun secret en clair).</div>
     <select id="cfg-mode">
       <option value="ssh_tunnel">Tunnel SSH intégré (compte restreint nova-tunnel)</option>
@@ -284,7 +289,7 @@
 <!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.8.2</span>
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.9.0</span>
 
   <div class="mode-switch" role="tablist" aria-label="Mode Nova">
     <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
@@ -415,6 +420,8 @@
         <textarea id="prompt-in" class="composer-ta" placeholder="Demande à Nova Lead (multi-agents gratuits)… Entrée pour envoyer, Maj+Entrée pour nouvelle ligne"></textarea>
 
         <div class="composer-bar">
+          <input id="img-upload-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple class="hidden" />
+          <button id="btn-attach-img" class="pill-btn" title="Envoyer une image modèle (ou Ctrl+V / glisser-déposer)">🖼 Image</button>
           <button id="btn-attach-at" class="pill-btn dev-only" title="Attacher un fichier (@fichier)">+ @</button>
           <span id="agent-pill" class="pill-btn active-pill"><span class="brand-spark">✦</span> <span id="agent-pill-text">Nova Lead · Auto 0€</span></span>
           <select id="dev-exec-mode" class="mode-sel dev-only" title="Autonomie Dev">
@@ -509,6 +516,7 @@ let activeOrchSteps = [];
 let activeMissionUi = null;
 let modelStatusMap = {}, orderedModels = [];
 let ecoMode = true, projectFiles = [], attachedFiles = [], attachedCharsEst = {};
+let attachedImages = []; // [{name, dataUrl, kb}]
 let lastPreviewBundle = null;
 let rafPending = false;
 
@@ -721,7 +729,7 @@ function renderSourcesBar(container, sources){
   }
 }
 
-function appendMsg(role, text, metaLabel, proseMode){
+function appendMsg(role, text, metaLabel, proseMode, images){
   const isUser = role === 'user';
   const useProse = !!proseMode && !isUser;
   const row = el('div', 'msg-row ' + (isUser ? 'user' : 'assistant'));
@@ -734,6 +742,18 @@ function appendMsg(role, text, metaLabel, proseMode){
     metaBar.append(el('span', '', '✦ ' + role), metaSpan);
     bubble.appendChild(metaBar);
     bubble.appendChild(orchBar);
+  }
+  if(isUser && Array.isArray(images) && images.length){
+    const imgWrap = el('div', 'msg-imgs');
+    for(const url of images){
+      if(typeof url === 'string' && url.startsWith('data:image/')){
+        const im = document.createElement('img');
+        im.src = url;
+        im.alt = 'Image modèle';
+        imgWrap.appendChild(im);
+      }
+    }
+    if(imgWrap.children.length) bubble.appendChild(imgWrap);
   }
   const pre = useProse ? el('div', 'chat-prose', text || '') : el('pre', '', text || '');
   if(useProse && text) renderRichProse(pre, text);
@@ -766,6 +786,7 @@ function switchTab(t){
 
 function setAppMode(nextMode){
   appMode = nextMode === 'chat' ? 'chat' : 'dev';
+  try{ localStorage.setItem('nova_last_mode', appMode); }catch(_){}
   const isChat = appMode === 'chat';
   document.getElementById('btn-app-mode-chat').classList.toggle('active', isChat);
   document.getElementById('btn-app-mode-dev').classList.toggle('active', !isChat);
@@ -907,12 +928,68 @@ async function openPreviewExternally(){
   }catch(e){ appendMsg('preview', 'Erreur ouverture navigateur: ' + String(e)); }
 }
 
-// @fichier chips & counter
+// @fichier + image model chips & counter (client-side 640px JPEG compression for old PCs & fast 0€ Vision)
+function compressImageFile(file){
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Lecture image impossible'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format image invalide'));
+      img.onload = () => {
+        const MAX_DIM = 640;
+        let w = img.naturalWidth || img.width || 640;
+        let h = img.naturalHeight || img.height || 480;
+        const scale = Math.min(1, MAX_DIM / Math.max(w, h));
+        w = Math.max(1, Math.round(w * scale));
+        h = Math.max(1, Math.round(h * scale));
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const g = c.getContext('2d');
+        g.drawImage(img, 0, 0, w, h);
+        const dataUrl = c.toDataURL('image/jpeg', 0.80);
+        const kb = Math.max(1, Math.round((dataUrl.length * 0.75) / 1024));
+        resolve({name: file.name || ('capture-' + (attachedImages.length + 1) + '.jpg'), dataUrl, kb});
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addImageFiles(fileList){
+  const files = Array.from(fileList || []).filter(f => f && f.type && f.type.startsWith('image/'));
+  if(!files.length) return;
+  for(const f of files){
+    if(attachedImages.length >= 3) break;
+    try{
+      const item = await compressImageFile(f);
+      attachedImages.push(item);
+    }catch(_){}
+  }
+  updateContextChips();
+}
+
 function updateContextChips(){
   const bar = document.getElementById('ctx-chips-bar');
   bar.replaceChildren();
-  bar.classList.toggle('hidden', attachedFiles.length === 0);
+  bar.classList.toggle('hidden', attachedFiles.length === 0 && attachedImages.length === 0);
   let totalChars = (document.getElementById('prompt-in').value || '').length;
+  for(let i = 0; i < attachedImages.length; i++){
+    const item = attachedImages[i];
+    const chip = el('span', 'img-chip');
+    const thumb = document.createElement('img');
+    thumb.src = item.dataUrl;
+    thumb.alt = item.name;
+    const rm = el('span', 'chip-x', '×');
+    const idx = i;
+    rm.addEventListener('click', () => {
+      attachedImages.splice(idx, 1);
+      updateContextChips();
+    });
+    chip.append(thumb, el('span', '', '🖼 ' + item.name.slice(0, 18) + ' (' + item.kb + ' Ko)'), rm);
+    bar.appendChild(chip);
+  }
   for(const f of attachedFiles){
     totalChars += (attachedCharsEst[f] || 1200);
     const chip = el('span', 'chip');
@@ -925,7 +1002,8 @@ function updateContextChips(){
     bar.appendChild(chip);
   }
   const tokEst = Math.ceil(totalChars / 4);
-  document.getElementById('ctx-counter').textContent = totalChars > 0 ? ('~' + totalChars + ' car · ~' + tokEst + ' tok') : '';
+  const imgNote = attachedImages.length ? (attachedImages.length + ' img · ') : '';
+  document.getElementById('ctx-counter').textContent = (totalChars > 0 || attachedImages.length) ? (imgNote + '~' + totalChars + ' car · ~' + tokEst + ' tok') : '';
 }
 
 function attachFile(relPath){
@@ -978,9 +1056,16 @@ function toggleConnMode(){
   document.getElementById('ssh-fields').classList.toggle('hidden', m !== 'ssh_tunnel');
 }
 
-async function connectVps(){
+async function connectVps(isAuto){
   const st = document.getElementById('cfg-status');
-  st.textContent = 'Connexion en cours...';
+  const sb = document.getElementById('sb-conn');
+  const dot = document.getElementById('conn-dot');
+  st.textContent = isAuto ? 'Connexion automatique en cours...' : 'Connexion en cours...';
+  if(isAuto){
+    sb.textContent = '↻ Connexion auto au VPS...';
+    sb.style.color = 'var(--warn)';
+    dot.className = 'dot warn';
+  }
   const profile = {
     mode: document.getElementById('cfg-mode').value,
     base_url: document.getElementById('cfg-url').value.trim(),
@@ -992,21 +1077,30 @@ async function connectVps(){
   const token = document.getElementById('cfg-token').value.trim() || null;
   try{
     const res = await invoke('connect_and_save', {profile, token});
+    document.getElementById('cfg-token').value = '';
     st.textContent = 'Connecté (' + res.latency_ms + ' ms)';
-    document.getElementById('sb-conn').textContent = '● ' + profile.mode + ' (' + res.latency_ms + ' ms)';
-    document.getElementById('sb-conn').style.color = 'var(--ok)';
-    document.getElementById('conn-dot').className = 'dot ok';
+    sb.textContent = '● ' + profile.mode + ' (' + res.latency_ms + ' ms)';
+    sb.style.color = 'var(--ok)';
+    dot.className = 'dot ok';
     document.getElementById('setup-modal').classList.add('hidden');
     await refreshAll();
     checkUpdate(false);
-  }catch(err){ st.textContent = 'Erreur: ' + String(err); }
+  }catch(err){
+    st.textContent = 'Erreur: ' + String(err);
+    sb.textContent = '✕ Déconnecté';
+    sb.style.color = 'var(--err)';
+    dot.className = 'dot err';
+    document.getElementById('setup-modal').classList.remove('hidden');
+  }
 }
 
 async function loadProjects(){
   const d = await invoke('api_get_projects');
   const list = (d.projects && d.projects.length) ? d.projects : [{name:'default'}];
   const sel = document.getElementById('project-select');
-  const prev = sel.value;
+  let savedProj = '';
+  try{ savedProj = localStorage.getItem('nova_last_project') || ''; }catch(_){}
+  const prev = sel.value || savedProj;
   sel.replaceChildren();
   for(const p of list){
     const opt = el('option', '', p.name);
@@ -1016,6 +1110,7 @@ async function loadProjects(){
   if(prev && list.some(p => p.name === prev)) sel.value = prev;
 }
 async function onProjectChanged(){
+  try{ localStorage.setItem('nova_last_project', curProj()); }catch(_){}
   attachedFiles = [];
   lastPreviewBundle = null;
   updateContextChips();
@@ -1341,7 +1436,21 @@ async function runAudit(){
 
 async function sendPrompt(){
   const ta = document.getElementById('prompt-in');
-  const text = ta.value.trim(); if(!text) return;
+  const rawText = ta.value.trim();
+  const imgsToSend = attachedImages.map(x => x.dataUrl);
+  if(!rawText && !imgsToSend.length) return;
+  const text = rawText || (appMode === 'dev' ? 'Reproduis ou améliore le design de cette image modèle sur ce projet.' : 'Décris et analyse cette image.');
+
+  // Instant client-side slash commands (0 ms, 0 network)
+  const lowerCmd = text.toLowerCase();
+  if(lowerCmd === '/clear' || lowerCmd === '/new' || lowerCmd === '/reset'){
+    ta.value = '';
+    attachedFiles = [];
+    attachedImages = [];
+    updateContextChips();
+    await newThread();
+    return;
+  }
 
   const effModel = manualModelOverride || 'fast-free';
   const minfo = modelStatusMap[effModel];
@@ -1353,6 +1462,7 @@ async function sendPrompt(){
   const filesToSend = appMode === 'dev' ? attachedFiles.slice() : [];
   ta.value = '';
   attachedFiles = [];
+  attachedImages = [];
   updateContextChips();
 
   // Start thread persistence in parallel so streaming starts at t=0ms without waiting for DB round-trip!
@@ -1364,9 +1474,13 @@ async function sendPrompt(){
       .then(r => { activeThreadId = r.thread?.id || null; return activeThreadId; })
       .catch(() => null);
   }
-  appendMsg('user', (filesToSend.length ? (filesToSend.map(f => '@' + f).join(' ') + '\n') : '') + text);
+  const prefixNotes = [];
+  if(imgsToSend.length) prefixNotes.push('🖼 ' + imgsToSend.length + ' image(s) modèle');
+  if(filesToSend.length) prefixNotes.push(filesToSend.map(f => '@' + f).join(' '));
+  appendMsg('user', (prefixNotes.length ? (prefixNotes.join(' · ') + '\n') : '') + text, '', false, imgsToSend);
+  const storedUserTxt = (imgsToSend.length ? ('[🖼 ' + imgsToSend.length + ' image(s) modèle]\n') : '') + text;
   threadPromise.then(tid => {
-    if(tid) invoke('api_add_thread_message', {threadId: tid, role: 'user', content: text, modelUsed: null, fallbackUsed: false}).catch(() => {});
+    if(tid) invoke('api_add_thread_message', {threadId: tid, role: 'user', content: storedUserTxt, modelUsed: null, fallbackUsed: false}).catch(() => {});
   });
   missionLines = [];
   activeOrchSteps = [];
@@ -1376,7 +1490,7 @@ async function sendPrompt(){
     chatBuf = '';
     activeMsg = appendMsg('Nova Chat', '', '', true);
     activeMsg.pre.classList.add('typing-hint');
-    activeMsg.pre.textContent = '…';
+    activeMsg.pre.textContent = imgsToSend.length ? '👁 Analyse visuelle en cours...' : '…';
     try{
       const useWeb = webSearchPref === 'on' ? true : (webSearchPref === 'off' ? false : null);
       const res = await invoke('api_stream_chat_assist', {
@@ -1386,7 +1500,8 @@ async function sendPrompt(){
           stream: true,
           eco_mode: ecoMode,
           use_web_search: useWeb,
-          project_id: null
+          project_id: null,
+          images: imgsToSend
         }
       });
       const clean = stripThink(res.content || '');
@@ -1426,7 +1541,8 @@ async function sendPrompt(){
           mode: devMode,
           max_cycles: 4,
           eco_mode: ecoMode,
-          context_files: filesToSend
+          context_files: filesToSend,
+          images: imgsToSend
         }
       });
       activeJobId = res.job_id;
@@ -1539,7 +1655,18 @@ document.getElementById('btn-prev-refresh').addEventListener('click', () => load
 document.getElementById('btn-prev-browser').addEventListener('click', openPreviewExternally);
 
 document.getElementById('cfg-mode').addEventListener('change', toggleConnMode);
-document.getElementById('btn-connect').addEventListener('click', connectVps);
+document.getElementById('btn-connect').addEventListener('click', () => connectVps(false));
+document.getElementById('btn-attach-img').addEventListener('click', () => document.getElementById('img-upload-input').click());
+document.getElementById('img-upload-input').addEventListener('change', e => { addImageFiles(e.target.files); e.target.value = ''; });
+const compCard = document.querySelector('.composer-card');
+compCard.addEventListener('dragover', e => { e.preventDefault(); compCard.classList.add('drag-over'); });
+compCard.addEventListener('dragleave', () => compCard.classList.remove('drag-over'));
+compCard.addEventListener('drop', e => { e.preventDefault(); compCard.classList.remove('drag-over'); addImageFiles(e.dataTransfer?.files); });
+document.getElementById('prompt-in').addEventListener('paste', e => {
+  const items = Array.from(e.clipboardData?.items || []);
+  const imgFiles = items.filter(it => it.type && it.type.startsWith('image/')).map(it => it.getAsFile()).filter(Boolean);
+  if(imgFiles.length){ e.preventDefault(); addImageFiles(imgFiles); }
+});
 document.getElementById('btn-close-setup').addEventListener('click', () => document.getElementById('setup-modal').classList.add('hidden'));
 document.getElementById('btn-toggle-sidebar').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('hidden'));
 document.getElementById('btn-toggle-inspector').addEventListener('click', () => document.getElementById('inspector').classList.toggle('hidden'));
@@ -1670,7 +1797,7 @@ if(listen){
       else activeOrchSteps.push(step);
       renderOrchBar(activeMissionUi.orchBar, activeOrchSteps);
       if(step.status === 'running'){
-        const verbMap = {manager:'Planification', planner:'Planification', coder:'Écriture du code', auditor:'Vérification sécurité', preview:'Préparation preview'};
+        const verbMap = {vision:'Analyse visuelle', manager:'Planification', planner:'Planification', coder:'Écriture du code', auditor:'Vérification sécurité', preview:'Préparation preview'};
         activeMissionUi.verbSpan.textContent = verbMap[step.role] || step.agent;
         activeMissionUi.detailSpan.textContent = step.summary || (step.agent + ' · ' + (step.model || ''));
       }
@@ -1711,7 +1838,7 @@ if(listen){
       if(activeThreadId && e.type === 'result'){
         invoke('api_add_thread_message', {threadId: activeThreadId, role: 'mission', content: e.message, modelUsed: e.actual_model || null, fallbackUsed: !!e.fallback_used}).then(() => loadThreads()).catch(() => {});
       }
-      refreshAll();
+      Promise.all([loadMissions(), loadActivity(), loadTree(), loadObsAndCosts()]).catch(() => {});
     }
   });
 }
@@ -1722,6 +1849,9 @@ if(invoke){
       b.replaceChildren(el('span', 'brand-spark', '✦'), document.createTextNode(' Nova v' + v));
     }
   }).catch(() => {});
+  let savedMode = 'dev';
+  try{ savedMode = localStorage.getItem('nova_last_mode') || 'dev'; }catch(_){}
+  if(savedMode === 'chat') setAppMode('chat');
   invoke('load_saved_connection').then(d => {
     if(d.profile){
       document.getElementById('cfg-mode').value = d.profile.mode || 'ssh_tunnel';
@@ -1731,6 +1861,13 @@ if(invoke){
       document.getElementById('cfg-ssh-port').value = d.profile.ssh_port || 22;
       toggleConnMode();
     }
+    if(d.auto_connect_ready){
+      connectVps(true);
+    } else {
+      document.getElementById('setup-modal').classList.remove('hidden');
+    }
+  }).catch(() => {
+    document.getElementById('setup-modal').classList.remove('hidden');
   });
   checkUpdate(false);
 }
