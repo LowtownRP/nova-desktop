@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v0.8.1</title>
+<title>Nova Desktop v0.8.2</title>
 <style>
   /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
@@ -83,6 +83,15 @@
   .chat-prose code{font-family:var(--mono);font-size:12px;background:var(--elev2);border:1px solid var(--border2);border-radius:5px;padding:1px 5px}
   .chat-prose pre.code-blk{background:var(--elev);border:1px solid var(--border2);border-radius:10px;padding:10px 12px;margin:8px 0;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.48}
   .typing-hint{color:var(--muted);font-style:italic}
+
+  /* Antigravity-style collapsible live Dev activity strip (0 CSS animation, pure 1s JS timer) */
+  .activity-strip{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;cursor:pointer;user-select:none;color:var(--sec);font-size:12.5px;background:transparent;border:1px solid transparent;margin:2px 0 6px;max-width:100%}
+  .activity-strip:hover{background:var(--elev);border-color:var(--border2)}
+  .act-verb{color:var(--text);font-weight:500;flex-shrink:0}
+  .act-detail{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+  .act-timer{color:var(--muted);font-family:var(--mono);font-size:11.5px;flex-shrink:0}
+  .act-chev{color:var(--muted);font-size:13px;flex-shrink:0}
+  .act-log-box{background:var(--elev);border:1px solid var(--border);border-radius:10px;padding:9px 11px;margin:2px 0 10px;max-height:240px;overflow:auto;font-family:var(--mono);font-size:11.5px;color:var(--sec);line-height:1.45}
 
   /* Multi-agent orchestrator pipeline pills & Web search sources */
   .orch-bar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0 0 8px}
@@ -175,7 +184,7 @@
 <!-- Modals -->
 <div id="setup-modal" class="modal">
   <div class="modal-box" style="width:450px">
-    <div class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.8.1 — Connexion VPS</div>
+    <div class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.8.2 — Connexion VPS</div>
     <div style="font-size:12px;color:var(--muted)">Profil &amp; token chiffrés dans Windows Credential Manager (aucun secret en clair).</div>
     <select id="cfg-mode">
       <option value="ssh_tunnel">Tunnel SSH intégré (compte restreint nova-tunnel)</option>
@@ -275,7 +284,7 @@
 <!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.8.1</span>
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.8.2</span>
 
   <div class="mode-switch" role="tablist" aria-label="Mode Nova">
     <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
@@ -497,6 +506,7 @@ let manualModelOverride = null; // null => automatic free agent model
 let activeJobId = null, pendingApprovalId = null, activeThreadId = null;
 let chatHistory = [], activeMsg = null, chatBuf = '', missionLines = [];
 let activeOrchSteps = [];
+let activeMissionUi = null;
 let modelStatusMap = {}, orderedModels = [];
 let ecoMode = true, projectFiles = [], attachedFiles = [], attachedCharsEst = {};
 let lastPreviewBundle = null;
@@ -569,20 +579,81 @@ function renderRichProse(container, rawText){
   container.appendChild(frag);
 }
 
+function formatDuration(sec){
+  const s = Math.max(0, Math.floor(sec));
+  if(s < 60) return s + 's';
+  return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+}
+
+function createMissionActivityBlock(){
+  // Exact Antigravity-style collapsible live activity line: "Création de index.html   Nova Coder   4s ›"
+  const row = el('div', 'msg-row assistant');
+  const bubble = el('div', 'msg-bubble');
+
+  const strip = el('div', 'activity-strip');
+  const verbSpan = el('span', 'act-verb', 'Démarrage');
+  const detailSpan = el('span', 'act-detail', 'Nova Lead analyse la demande…');
+  const timerSpan = el('span', 'act-timer', '0s');
+  const chevSpan = el('span', 'act-chev', '›');
+  strip.append(verbSpan, detailSpan, timerSpan, chevSpan);
+
+  const orchBar = el('div', 'orch-bar hidden');
+  const logBox = el('div', 'act-log-box hidden');
+  const logPre = el('pre', '', '');
+  logBox.appendChild(logPre);
+
+  const summaryWrap = el('div', 'chat-prose hidden');
+  const acts = el('div', 'msg-actions hidden');
+  const cpBtn = el('button', '', 'Copier');
+  cpBtn.addEventListener('click', () => { if(navigator.clipboard) navigator.clipboard.writeText(summaryWrap.textContent || '').catch(() => {}); });
+  acts.appendChild(cpBtn);
+
+  let expanded = false;
+  strip.addEventListener('click', () => {
+    expanded = !expanded;
+    logBox.classList.toggle('hidden', !expanded);
+    chevSpan.textContent = expanded ? '⌄' : '›';
+  });
+
+  bubble.append(strip, orchBar, logBox, summaryWrap, acts);
+  row.appendChild(bubble);
+  const b = document.getElementById('chat-box');
+  b.appendChild(row);
+  while(b.children.length > MAX_CHAT_MSGS) b.removeChild(b.firstChild);
+  scrollChatIfNearBottom(true);
+
+  const startedAt = Date.now();
+  const timerId = setInterval(() => {
+    timerSpan.textContent = formatDuration((Date.now() - startedAt) / 1000);
+  }, 1000);
+
+  return {
+    verbSpan, detailSpan, timerSpan, chevSpan, orchBar, logBox, logPre, summaryWrap, acts,
+    startedAt, timerId,
+    stop(finalVerb, finalDetail){
+      clearInterval(timerId);
+      timerSpan.textContent = formatDuration((Date.now() - startedAt) / 1000);
+      if(finalVerb) verbSpan.textContent = finalVerb;
+      if(finalDetail) detailSpan.textContent = finalDetail;
+    }
+  };
+}
+
 function scheduleFlush(){
   if(rafPending) return;
   rafPending = true;
   requestAnimationFrame(() => {
     rafPending = false;
+    if(activeMissionUi && missionLines.length > 0){
+      activeMissionUi.logPre.textContent = missionLines.join('\n');
+      scrollChatIfNearBottom(false);
+      return;
+    }
     if(!activeMsg) return;
-    if(missionLines.length > 0){
-      activeMsg.pre.textContent = missionLines.join('\n');
-    } else {
-      const clean = stripThink(chatBuf);
-      if(clean){
-        activeMsg.pre.classList.remove('typing-hint');
-        activeMsg.pre.textContent = clean;
-      }
+    const clean = stripThink(chatBuf);
+    if(clean){
+      activeMsg.pre.classList.remove('typing-hint');
+      activeMsg.pre.textContent = clean;
     }
     scrollChatIfNearBottom(false);
   });
@@ -976,7 +1047,7 @@ async function newThread(){
   document.getElementById('crumb-thread').textContent = 'Nouvelle conversation';
   try{
     const proj = appMode === 'chat' ? 'general' : curProj();
-    const effModel = manualModelOverride || (appMode === 'chat' ? 'fast-free' : 'coder-free');
+    const effModel = manualModelOverride || 'fast-free';
     const r = await invoke('api_create_thread', {projectId: proj, title: appMode === 'chat' ? 'Discussion Chat' : 'Session Dev', model: effModel, mode: appMode});
     activeThreadId = r.thread?.id || null;
     await loadThreads();
@@ -1272,7 +1343,7 @@ async function sendPrompt(){
   const ta = document.getElementById('prompt-in');
   const text = ta.value.trim(); if(!text) return;
 
-  const effModel = manualModelOverride || (appMode === 'chat' ? 'fast-free' : 'coder-free');
+  const effModel = manualModelOverride || 'fast-free';
   const minfo = modelStatusMap[effModel];
   if(ecoMode && minfo && minfo.cost_tier === 'paid'){
     appendMsg('eco-guard', 'Mode Éco (0 €) actif : l\'alias payant "' + effModel + '" est bloqué. Passe en "Automatique" ou désactive le verrou Éco dans Avancé.');
@@ -1342,7 +1413,9 @@ async function sendPrompt(){
     }
   } else {
     const devMode = document.getElementById('dev-exec-mode').value || 'auto';
-    activeMsg = appendMsg('Nova Lead (' + devMode + (ecoMode ? ' · 0€' : ' · payant') + ')', 'Aiguillage multi-agents Nova Lead...');
+    if(activeMissionUi) activeMissionUi.stop();
+    activeMsg = null;
+    activeMissionUi = createMissionActivityBlock();
     document.getElementById('cancel-btn').classList.remove('hidden');
     try{
       const res = await invoke('api_start_mission', {
@@ -1360,7 +1433,10 @@ async function sendPrompt(){
       loadMissions();
     }catch(err){
       document.getElementById('cancel-btn').classList.add('hidden');
-      activeMsg.pre.textContent = 'Bloqué / Erreur: ' + String(err);
+      if(activeMissionUi){
+        activeMissionUi.stop('Bloqué', String(err));
+        activeMissionUi = null;
+      }
     }
   }
 }
@@ -1579,25 +1655,38 @@ if(listen){
       pendingApprovalId = e.pending_approval.approval_id;
       document.getElementById('approval-text').textContent = '⚠ APPROBATION [' + e.pending_approval.tool + '] : ' + e.pending_approval.summary;
       document.getElementById('approval-banner').classList.remove('hidden');
+      if(activeMissionUi){
+        activeMissionUi.verbSpan.textContent = 'En attente d\'approbation';
+        activeMissionUi.detailSpan.textContent = e.pending_approval.tool + ' · ' + e.pending_approval.summary;
+      }
     }
     if(e.type === 'approval_timeout' || e.type === 'approval_resolved'){
       pendingApprovalId = null; document.getElementById('approval-banner').classList.add('hidden');
     }
-    if(e.type === 'orchestrator_step' && e.orchestrator_step && activeMsg){
+    if(e.type === 'orchestrator_step' && e.orchestrator_step && activeMissionUi){
       const step = e.orchestrator_step;
       const idx = activeOrchSteps.findIndex(x => x.agent === step.agent && x.role === step.role);
       if(idx >= 0) activeOrchSteps[idx] = step;
       else activeOrchSteps.push(step);
-      renderOrchBar(activeMsg.orchBar, activeOrchSteps);
+      renderOrchBar(activeMissionUi.orchBar, activeOrchSteps);
+      if(step.status === 'running'){
+        const verbMap = {manager:'Planification', planner:'Planification', coder:'Écriture du code', auditor:'Vérification sécurité', preview:'Préparation preview'};
+        activeMissionUi.verbSpan.textContent = verbMap[step.role] || step.agent;
+        activeMissionUi.detailSpan.textContent = step.summary || (step.agent + ' · ' + (step.model || ''));
+      }
     }
     if(e.type === 'preview_ready'){
       document.getElementById('preview-dot').classList.remove('hidden');
+      if(activeMissionUi){
+        activeMissionUi.verbSpan.textContent = 'Preview prête';
+        activeMissionUi.detailSpan.textContent = e.preview_entry || 'index.html';
+      }
       if(appMode === 'dev'){
         switchTab('preview');
         loadPreview(e.preview_entry || null);
       }
     }
-    if(activeMsg){
+    if(activeMissionUi && e.type !== 'result'){
       for(const l of ('[' + e.type + '] ' + e.message).split('\n')) missionLines.push(l);
       if(missionLines.length > MAX_LINES) missionLines = ['... (tronqué aux ' + MAX_LINES + ' dernières lignes) ...'].concat(missionLines.slice(-MAX_LINES));
       scheduleFlush();
@@ -1605,6 +1694,20 @@ if(listen){
     if(['completed','failed','cancelled'].includes(e.status)){
       document.getElementById('cancel-btn').classList.add('hidden');
       document.getElementById('rollback-btn').classList.remove('hidden');
+      if(activeMissionUi){
+        const doneVerb = e.status === 'completed' ? 'Terminé' : (e.status === 'cancelled' ? 'Annulé' : 'Erreur');
+        const detail = activeOrchSteps.length
+          ? (activeOrchSteps.map(s => s.agent).join(' → ') + (e.preview_entry ? (' · ' + e.preview_entry) : ''))
+          : (e.actual_model || '');
+        activeMissionUi.stop(doneVerb, detail);
+        if(e.message){
+          activeMissionUi.summaryWrap.classList.remove('hidden');
+          activeMissionUi.acts.classList.remove('hidden');
+          renderRichProse(activeMissionUi.summaryWrap, stripThink(e.message));
+          scrollChatIfNearBottom(true);
+        }
+        activeMissionUi = null;
+      }
       if(activeThreadId && e.type === 'result'){
         invoke('api_add_thread_message', {threadId: activeThreadId, role: 'mission', content: e.message, modelUsed: e.actual_model || null, fallbackUsed: !!e.fallback_used}).then(() => loadThreads()).catch(() => {});
       }

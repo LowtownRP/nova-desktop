@@ -43,11 +43,11 @@ impl NovaClient {
     pub fn new(cfg: NovaClientConfig) -> Result<Self, NovaError> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
-            .user_agent("Nova-Client/0.8.1")
+            .user_agent("Nova-Client/0.8.2")
             .build()?;
         let stream_http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .user_agent("Nova-Client/0.8.1")
+            .user_agent("Nova-Client/0.8.2")
             .build()?;
         Ok(Self {
             base_url: cfg.base_url.trim_end_matches('/').to_string(),
@@ -766,7 +766,7 @@ mod tests {
         assert_eq!(proj_obs["ok"], true);
 
         let diag = client.diagnostic().await.unwrap();
-        assert_eq!(diag["version"], "0.8.1");
+        assert_eq!(diag["version"], "0.8.2");
         let nmd = client.get_nova_md("default").await.unwrap();
         assert_eq!(nmd["ok"], true);
 
