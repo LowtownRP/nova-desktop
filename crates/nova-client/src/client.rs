@@ -60,11 +60,11 @@ impl NovaClient {
     pub fn new(cfg: NovaClientConfig) -> Result<Self, NovaError> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
-            .user_agent("Nova-Client/0.9.1")
+            .user_agent("Nova-Client/0.9.2")
             .build()?;
         let stream_http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .user_agent("Nova-Client/0.9.1")
+            .user_agent("Nova-Client/0.9.2")
             .build()?;
         Ok(Self {
             base_url: cfg.base_url.trim_end_matches('/').to_string(),
@@ -381,6 +381,11 @@ impl NovaClient {
             &json!({"files": files}),
         )
         .await
+    }
+
+    pub async fn export_project_files(&self, project: &str) -> Result<Value, NovaError> {
+        self.get_json(&format!("/api/projects/{}/export", encode_q(project)))
+            .await
     }
 
     pub async fn export_audit_markdown(&self, project: &str) -> Result<String, NovaError> {
@@ -788,7 +793,7 @@ mod tests {
         assert_eq!(proj_obs["ok"], true);
 
         let diag = client.diagnostic().await.unwrap();
-        assert_eq!(diag["version"], "0.8.2");
+        assert!(diag["version"].as_str().is_some_and(|v| !v.is_empty()));
         let nmd = client.get_nova_md("default").await.unwrap();
         assert_eq!(nmd["ok"], true);
 

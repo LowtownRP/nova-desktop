@@ -452,6 +452,381 @@ async fn api_import_project_files(
         .map_err(|e| e.to_string())
 }
 
+fn slugify_project_name(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in raw.trim().chars() {
+        let mapped = match ch {
+            'à' | 'á' | 'â' | 'ä' | 'À' | 'Á' | 'Â' | 'Ä' => 'a',
+            'è' | 'é' | 'ê' | 'ë' | 'È' | 'É' | 'Ê' | 'Ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' | 'Ì' | 'Í' | 'Î' | 'Ï' => 'i',
+            'ò' | 'ó' | 'ô' | 'ö' | 'Ò' | 'Ó' | 'Ô' | 'Ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' | 'Ù' | 'Ú' | 'Û' | 'Ü' => 'u',
+            'ç' | 'Ç' => 'c',
+            'ñ' | 'Ñ' => 'n',
+            c if c.is_ascii_alphanumeric() => c.to_ascii_lowercase(),
+            '_' | '.' => ch,
+            _ => '-',
+        };
+        if mapped == '-' {
+            if !out.is_empty() && !prev_dash {
+                out.push('-');
+                prev_dash = true;
+            }
+        } else {
+            out.push(mapped);
+            prev_dash = false;
+        }
+        if out.len() >= 48 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches(['-', '.']).to_string();
+    if trimmed.is_empty() || !trimmed.as_bytes()[0].is_ascii_alphanumeric() {
+        "projet-nova".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn is_ignored_local_dir(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        ".git" | "node_modules" | "target" | "vendor" | ".venv" | "__pycache__" | ".pytest_cache" | "dist" | "build" | ".next"
+    )
+}
+
+fn is_sensitive_local_name(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    low == ".env"
+        || low.starts_with(".env.")
+        || low.ends_with(".key")
+        || low.ends_with(".pem")
+        || low.ends_with(".p12")
+        || low.ends_with(".pfx")
+        || low == "id_rsa"
+        || low == "id_ed25519"
+        || low == "secrets.json"
+        || low == "credentials.json"
+}
+
+fn is_allowed_image_ext(rel: &str) -> bool {
+    let low = rel.to_ascii_lowercase();
+    low.ends_with(".jpg")
+        || low.ends_with(".jpeg")
+        || low.ends_with(".png")
+        || low.ends_with(".webp")
+        || low.ends_with(".gif")
+}
+
+fn base64_encode_bytes(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = if chunk.len() > 1 { u32::from(chunk[1]) } else { 0 };
+        let b2 = if chunk.len() > 2 { u32::from(chunk[2]) } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn base64_decode_bytes(input: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.is_empty() || !clean.len().is_multiple_of(4) {
+        return Err("Base64 invalide".into());
+    }
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    for idx in (0..clean.len()).step_by(4) {
+        let chunk = &clean[idx..idx + 4];
+        let is_last = idx + 4 == clean.len();
+        let a = val(chunk[0]).ok_or_else(|| "Caractère base64 invalide".to_string())?;
+        let b = val(chunk[1]).ok_or_else(|| "Caractère base64 invalide".to_string())?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] == b'=' {
+            if !is_last || chunk[3] != b'=' {
+                return Err("Padding base64 invalide".into());
+            }
+            break;
+        }
+        let c = val(chunk[2]).ok_or_else(|| "Caractère base64 invalide".to_string())?;
+        out.push((b << 4) | (c >> 2));
+        if chunk[3] == b'=' {
+            if !is_last {
+                return Err("Padding base64 invalide".into());
+            }
+            break;
+        }
+        let d = val(chunk[3]).ok_or_else(|| "Caractère base64 invalide".to_string())?;
+        out.push((c << 6) | d);
+    }
+    Ok(out)
+}
+
+fn safe_local_subpath(canon_root: &std::path::Path, rel: &str) -> Result<std::path::PathBuf, String> {
+    let cleaned = rel.trim().replace('\\', "/");
+    if cleaned.is_empty() || cleaned.starts_with('/') {
+        return Err("Chemin relatif vide ou absolu refusé".into());
+    }
+    let mut dest = canon_root.to_path_buf();
+    for comp in std::path::Path::new(&cleaned).components() {
+        match comp {
+            std::path::Component::Normal(seg) => dest.push(seg),
+            std::path::Component::CurDir => {}
+            _ => return Err(format!("Chemin non autorisé: {rel}")),
+        }
+    }
+    if dest == canon_root || !dest.starts_with(canon_root) {
+        return Err(format!("Évasion de dossier bloquée: {rel}"));
+    }
+    Ok(dest)
+}
+
+fn scan_local_folder(root: &std::path::Path) -> (Vec<Value>, Vec<Value>) {
+    let mut files = Vec::new();
+    let mut skipped = Vec::new();
+    let mut total_bytes = 0usize;
+    const MAX_FILES: usize = 60;
+    const MAX_FILE_BYTES: usize = 524_288;
+    const MAX_TOTAL_BYTES: usize = 1_400_000;
+
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 6 {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                if !is_ignored_local_dir(&name) {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            if !ft.is_file() {
+                continue;
+            }
+            let Ok(rel_p) = path.strip_prefix(root) else { continue };
+            let rel = rel_p.to_string_lossy().replace('\\', "/");
+            if is_sensitive_local_name(&name) {
+                skipped.push(json!({"path": rel, "reason": "fichier sensible bloqué"}));
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            let sz = meta.len() as usize;
+            if sz > MAX_FILE_BYTES || files.len() >= MAX_FILES || total_bytes + sz > MAX_TOTAL_BYTES {
+                skipped.push(json!({"path": rel, "reason": "plafond taille/nombre atteint"}));
+                continue;
+            }
+            let Ok(raw) = std::fs::read(&path) else { continue };
+            if let Ok(txt) = std::str::from_utf8(&raw)
+                && !raw.contains(&0)
+            {
+                total_bytes += raw.len();
+                files.push(json!({"path": rel, "content": txt, "encoding": "utf8"}));
+            } else if is_allowed_image_ext(&rel) {
+                total_bytes += raw.len();
+                let target_rel = if rel.starts_with("assets/") {
+                    rel
+                } else {
+                    format!("assets/{rel}")
+                };
+                files.push(json!({
+                    "path": target_rel,
+                    "content": base64_encode_bytes(&raw),
+                    "encoding": "base64"
+                }));
+            } else {
+                skipped.push(json!({"path": rel, "reason": "binaire non pris en charge"}));
+            }
+        }
+    }
+    (files, skipped)
+}
+
+#[tauri::command]
+async fn pick_local_folder() -> Result<Value, String> {
+    let picked = rfd::AsyncFileDialog::new()
+        .set_title("Choisir un dossier sur ton PC")
+        .pick_folder()
+        .await;
+    let Some(handle) = picked else {
+        return Ok(json!({ "cancelled": true }));
+    };
+    let path = handle.path().to_path_buf();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "projet-nova".to_string());
+    let suggested = slugify_project_name(&name);
+    let (files, skipped) = scan_local_folder(&path);
+    Ok(json!({
+        "cancelled": false,
+        "path": path.to_string_lossy().to_string(),
+        "name": name,
+        "suggested_name": suggested,
+        "file_count": files.len(),
+        "skipped_count": skipped.len()
+    }))
+}
+
+#[tauri::command]
+async fn import_local_folder(
+    state: State<'_, DesktopState>,
+    folder_path: String,
+    project_id: String,
+    create_if_missing: Option<bool>,
+) -> Result<Value, String> {
+    let root = std::path::PathBuf::from(folder_path.trim());
+    if !root.is_dir() {
+        return Err("Le dossier sélectionné n'existe pas ou n'est pas accessible.".into());
+    }
+    let clean_proj = slugify_project_name(&project_id);
+    let c = current_client(&state).await?;
+    if create_if_missing.unwrap_or(true) {
+        c.create_project(&clean_proj, true)
+            .await
+            .map_err(|e| format!("Création projet échouée: {e}"))?;
+    }
+    let (files, local_skipped) = scan_local_folder(&root);
+    if files.is_empty() {
+        return Ok(json!({
+            "ok": true,
+            "project_id": clean_proj,
+            "imported_count": 0,
+            "empty_folder": true,
+            "skipped": local_skipped
+        }));
+    }
+    let mut res = c
+        .import_project_files(&clean_proj, json!(files))
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(obj) = res.as_object_mut() {
+        obj.insert("project_id".into(), json!(clean_proj));
+        obj.insert("empty_folder".into(), json!(false));
+        obj.insert("local_skipped_count".into(), json!(local_skipped.len()));
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+async fn sync_project_to_local_folder(
+    state: State<'_, DesktopState>,
+    project_id: String,
+    folder_path: String,
+) -> Result<Value, String> {
+    let root = std::path::PathBuf::from(folder_path.trim());
+    if !root.is_dir() {
+        return Err("Le dossier local cible n'existe pas.".into());
+    }
+    let canon_root = std::fs::canonicalize(&root).map_err(|e| e.to_string())?;
+    let c = current_client(&state).await?;
+    let exported = c
+        .export_project_files(&project_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let items = exported
+        .get("files")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let mut written_files: Vec<String> = Vec::new();
+    let mut skipped_local = 0usize;
+    for item in items {
+        let Some(rel) = item.get("path").and_then(|v| v.as_str()) else {
+            skipped_local += 1;
+            continue;
+        };
+        let enc = item.get("encoding").and_then(|v| v.as_str()).unwrap_or("utf8");
+        let Some(content) = item.get("content").and_then(|v| v.as_str()) else {
+            skipped_local += 1;
+            continue;
+        };
+        let Ok(dest) = safe_local_subpath(&canon_root, rel) else {
+            skipped_local += 1;
+            continue;
+        };
+        if dest.is_symlink() {
+            skipped_local += 1;
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let bytes = if enc.eq_ignore_ascii_case("base64") {
+            base64_decode_bytes(content)?
+        } else {
+            content.as_bytes().to_vec()
+        };
+        std::fs::write(&dest, bytes).map_err(|e| format!("Écriture {rel} impossible: {e}"))?;
+        written_files.push(rel.to_string());
+    }
+
+    Ok(json!({
+        "ok": true,
+        "project_id": project_id,
+        "folder_path": root.to_string_lossy().to_string(),
+        "written_count": written_files.len(),
+        "written_files": written_files,
+        "skipped_count": skipped_local + exported.get("skipped_count").and_then(|v| v.as_u64()).unwrap_or(0) as usize
+    }))
+}
+
+#[tauri::command]
+fn open_local_folder(folder_path: String) -> Result<Value, String> {
+    let root = std::path::PathBuf::from(folder_path.trim());
+    if !root.is_dir() {
+        return Err("Le dossier local n'existe pas.".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        std::process::Command::new("explorer.exe")
+            .arg(&root)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(&root).spawn();
+    }
+    Ok(json!({ "ok": true, "path": root.to_string_lossy().to_string() }))
+}
+
 #[tauri::command]
 async fn api_export_audit_md(
     state: State<'_, DesktopState>,
@@ -806,6 +1181,10 @@ pub fn run() {
             api_git_status,
             api_git_commit,
             api_import_project_files,
+            pick_local_folder,
+            import_local_folder,
+            sync_project_to_local_folder,
+            open_local_folder,
             api_export_audit_md,
             run_one_click_diagnostic,
             get_app_version,
@@ -825,4 +1204,26 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nova Desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_slugify_and_local_folder_guards() {
+        assert_eq!(slugify_project_name("Nouveau dossier"), "nouveau-dossier");
+        assert_eq!(slugify_project_name("  Mon Site Été 2026! "), "mon-site-ete-2026");
+        assert_eq!(slugify_project_name("..."), "projet-nova");
+        assert!(is_sensitive_local_name(".env"));
+        assert!(is_sensitive_local_name("server.pem"));
+        assert!(!is_sensitive_local_name("index.html"));
+        let sample = b"\xFF\xD8\xFF\xE0hello";
+        let enc = base64_encode_bytes(sample);
+        assert_eq!(base64_decode_bytes(&enc).unwrap(), sample);
+        let tmp = std::env::temp_dir();
+        let canon = std::fs::canonicalize(&tmp).unwrap();
+        assert!(safe_local_subpath(&canon, "assets/ref-1.jpg").is_ok());
+        assert!(safe_local_subpath(&canon, "../escape.txt").is_err());
+    }
 }
