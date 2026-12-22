@@ -349,6 +349,115 @@ async fn api_observability_projects(state: State<'_, DesktopState>) -> Result<Va
 }
 
 #[tauri::command]
+async fn api_get_nova_md(state: State<'_, DesktopState>, project_id: String) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    c.get_nova_md(&project_id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn api_save_nova_md(
+    state: State<'_, DesktopState>,
+    project_id: String,
+    content: String,
+) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    c.save_nova_md(&project_id, &content)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn api_generate_nova_md(
+    state: State<'_, DesktopState>,
+    project_id: String,
+    save: Option<bool>,
+) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    c.generate_nova_md(&project_id, save.unwrap_or(false))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn api_git_status(state: State<'_, DesktopState>, project_id: String) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    c.git_status(&project_id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn api_git_commit(
+    state: State<'_, DesktopState>,
+    project_id: String,
+    message: String,
+    files: Vec<String>,
+    confirm: bool,
+) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    c.git_commit(&project_id, &message, &files, confirm)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn api_import_project_files(
+    state: State<'_, DesktopState>,
+    project_id: String,
+    files: Value,
+) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    c.import_project_files(&project_id, files)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn api_export_audit_md(
+    state: State<'_, DesktopState>,
+    project_id: String,
+) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    let md = c
+        .export_audit_markdown(&project_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let safe_proj: String = project_id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+        .collect();
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| ".".into());
+    let dl_dir = std::path::PathBuf::from(home).join("Downloads");
+    let _ = std::fs::create_dir_all(&dl_dir);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let out_path = dl_dir.join(format!("nova-audit-{}-{ts}.md", if safe_proj.is_empty() { "project" } else { &safe_proj }));
+    std::fs::write(&out_path, md.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "ok": true,
+        "path": out_path.to_string_lossy().to_string(),
+        "bytes": md.len()
+    }))
+}
+
+#[tauri::command]
+async fn run_one_click_diagnostic(state: State<'_, DesktopState>) -> Result<Value, String> {
+    let tunnel = state.tunnel.status().await;
+    let c = current_client(&state).await?;
+    let (health, latency_ms) = c.health().await.map_err(|e| e.to_string())?;
+    let mut diag = c.diagnostic().await.map_err(|e| e.to_string())?;
+    if let Some(obj) = diag.as_object_mut() {
+        obj.insert("tunnel".into(), serde_json::to_value(tunnel).unwrap_or_default());
+        obj.insert("latency_ms".into(), json!(latency_ms));
+        obj.insert("ui_health_ok".into(), json!(health.ok));
+        obj.insert("desktop_version".into(), json!(env!("CARGO_PKG_VERSION")));
+    }
+    Ok(diag)
+}
+
+#[tauri::command]
 fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
@@ -542,6 +651,14 @@ pub fn run() {
             api_run_plugin,
             api_observability,
             api_observability_projects,
+            api_get_nova_md,
+            api_save_nova_md,
+            api_generate_nova_md,
+            api_git_status,
+            api_git_commit,
+            api_import_project_files,
+            api_export_audit_md,
+            run_one_click_diagnostic,
             get_app_version,
             api_list_missions,
             api_start_mission,
