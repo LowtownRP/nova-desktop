@@ -43,11 +43,11 @@ impl NovaClient {
     pub fn new(cfg: NovaClientConfig) -> Result<Self, NovaError> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
-            .user_agent("Nova-Client/0.8.2")
+            .user_agent("Nova-Client/0.9.0")
             .build()?;
         let stream_http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .user_agent("Nova-Client/0.8.2")
+            .user_agent("Nova-Client/0.9.0")
             .build()?;
         Ok(Self {
             base_url: cfg.base_url.trim_end_matches('/').to_string(),
@@ -825,6 +825,7 @@ mod tests {
                     eco_mode: Some(true),
                     allow_paid_override: None,
                     context_files: Vec::new(),
+                    images: Vec::new(),
                 },
                 None,
                 |_| {},
@@ -847,6 +848,7 @@ mod tests {
                 eco_mode: Some(true),
                 allow_paid_override: None,
                 context_files: Vec::new(),
+                images: Vec::new(),
             })
             .await
             .unwrap();

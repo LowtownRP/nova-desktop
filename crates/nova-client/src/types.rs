@@ -143,6 +143,8 @@ pub struct CreateMissionRequest {
     pub allow_paid_override: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub context_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
 }
 
 fn default_cycles() -> u8 {
@@ -256,6 +258,8 @@ pub struct ChatStreamRequest {
     pub allow_paid_override: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub context_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -306,6 +310,8 @@ pub struct ChatAssistRequest {
     pub use_web_search: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

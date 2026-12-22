@@ -95,14 +95,49 @@ fn check_updater_configured(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn profile_backup_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let dir = app.path().app_data_dir().ok()?;
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir.join("connection_profile.json"))
+}
+
+fn save_profile_backup(app: &AppHandle, prof: &ConnectionProfile) {
+    // Non-secret connection profile only (token is NEVER written to disk — Windows Credential Manager only)
+    if let Some(p) = profile_backup_path(app)
+        && let Ok(raw) = serde_json::to_string_pretty(prof)
+    {
+        let _ = std::fs::write(p, raw);
+    }
+}
+
+fn read_profile_backup(app: &AppHandle) -> Option<ConnectionProfile> {
+    let p = profile_backup_path(app)?;
+    let raw = std::fs::read_to_string(p).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn is_profile_ready(prof: &ConnectionProfile) -> bool {
+    if prof.mode == "tailscale" {
+        !prof.base_url.trim().is_empty()
+    } else {
+        !prof.ssh_host.trim().is_empty()
+    }
+}
+
 #[tauri::command]
-async fn load_saved_connection(state: State<'_, DesktopState>) -> Result<Value, String> {
+async fn load_saved_connection(app: AppHandle, state: State<'_, DesktopState>) -> Result<Value, String> {
     let prof: ConnectionProfile = read_keyring(KEYRING_CFG_USER)
         .and_then(|s| serde_json::from_str(&s).ok())
+        .or_else(|| read_profile_backup(&app))
         .unwrap_or_default();
     let has_token = read_keyring(KEYRING_TOKEN_USER).is_some_and(|t| !t.is_empty());
+    let auto_connect_ready = has_token && is_profile_ready(&prof);
     *state.profile.lock().await = prof.clone();
-    Ok(json!({ "profile": prof, "has_token": has_token }))
+    Ok(json!({
+        "profile": prof,
+        "has_token": has_token,
+        "auto_connect_ready": auto_connect_ready
+    }))
 }
 
 #[tauri::command]
@@ -136,7 +171,7 @@ async fn connect_and_save(
                     local_port: profile.local_port,
                     remote_port: 3000,
                 },
-                Some(app),
+                Some(app.clone()),
             )
             .await?
     } else {
@@ -149,7 +184,8 @@ async fn connect_and_save(
         profile.base_url.trim().trim_end_matches('/').to_string()
     };
 
-    save_keyring(KEYRING_CFG_USER, &serde_json::to_string(&profile).map_err(|e| e.to_string())?)?;
+    let _ = save_keyring(KEYRING_CFG_USER, &serde_json::to_string(&profile).map_err(|e| e.to_string())?);
+    save_profile_backup(&app, &profile);
     *state.profile.lock().await = profile;
 
     let client = NovaClient::new(NovaClientConfig {
