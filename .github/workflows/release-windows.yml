@@ -1,0 +1,138 @@
+name: Release Nova Desktop (Windows .exe)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Nom du tag de release (ex: v0.5.1)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Configure tauri.conf.json for signed or unsigned GitHub Release
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          NOVA_UPDATER_PUBKEY: ${{ vars.NOVA_UPDATER_PUBKEY }}
+        run: |
+          $repo = "${{ github.repository }}"
+          $endpoint = "https://github.com/$repo/releases/latest/download/latest.json"
+          $confPath = "apps/nova-desktop/src-tauri/tauri.conf.json"
+          $conf = Get-Content $confPath -Raw | ConvertFrom-Json
+
+          $hasPriv = -not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)
+          $hasPub  = -not [string]::IsNullOrWhiteSpace($env:NOVA_UPDATER_PUBKEY)
+          $signed  = $hasPriv -and $hasPub
+
+          if ($signed) {
+            $conf.bundle.createUpdaterArtifacts = $true
+            $conf.plugins.updater.endpoints = @($endpoint)
+            $conf.plugins.updater.pubkey = $env:NOVA_UPDATER_PUBKEY.Trim()
+            Write-Host "Mode AUTO-UPDATE SIGNÉ activé ($endpoint)." -ForegroundColor Green
+          } else {
+            Write-Warning "Secrets TAURI_SIGNING_PRIVATE_KEY et/ou variable NOVA_UPDATER_PUBKEY absents : build propre du .exe NSIS SANS auto-update signé."
+            $conf.bundle.createUpdaterArtifacts = $false
+            if ($conf.plugins.PSObject.Properties['updater']) {
+              $conf.plugins.PSObject.Properties.Remove('updater')
+            }
+          }
+
+          $conf | ConvertTo-Json -Depth 10 | Set-Content -Path $confPath -Encoding UTF8
+          "SIGNED_RELEASE=$($signed.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Test & Clippy (nova-client + nova-desktop)
+        shell: pwsh
+        run: |
+          cargo test -p nova-client
+          cargo clippy -p nova-client --all-targets -- -D warnings
+          cargo clippy -p nova-desktop --all-targets -- -D warnings
+
+      - name: Install Tauri CLI v2
+        shell: pwsh
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Build Windows NSIS .exe installer
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $repo = "${{ github.repository }}"
+          $conf = Get-Content "apps/nova-desktop/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          $ver = $conf.version
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } elseif ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "v$ver" }
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          Push-Location "apps/nova-desktop/src-tauri"
+          try {
+            cargo tauri build --bundles nsis
+          } finally {
+            Pop-Location
+          }
+
+          $nsisDir = "target/release/bundle/nsis"
+          if (-not (Test-Path $nsisDir)) {
+            $nsisDir = "apps/nova-desktop/src-tauri/target/release/bundle/nsis"
+          }
+          $exe = Get-ChildItem $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Installateur *-setup.exe introuvable dans $nsisDir" }
+          "NSIS_DIR=$nsisDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          if ($env:SIGNED_RELEASE -eq "true" -and (Test-Path "$($exe.FullName).sig")) {
+            $sig = (Get-Content "$($exe.FullName).sig" -Raw).Trim()
+            $manifest = @{
+              version  = $ver
+              notes    = "Nova Desktop v$ver — Installateur Windows (.exe) signé"
+              pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              platforms = @{
+                "windows-x86_64" = @{
+                  signature = $sig
+                  url       = "https://github.com/$repo/releases/download/$tag/$($exe.Name)"
+                }
+              }
+            } | ConvertTo-Json -Depth 5
+            Set-Content -Path "$nsisDir/latest.json" -Value $manifest -Encoding UTF8
+            Write-Host "Manifeste signé généré : $nsisDir/latest.json" -ForegroundColor Green
+          }
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-windows-exe
+          path: |
+            ${{ env.NSIS_DIR }}/*-setup.exe
+            ${{ env.NSIS_DIR }}/*-setup.exe.sig
+            ${{ env.NSIS_DIR }}/latest.json
+          if-no-files-found: warn
+
+      - name: Publish GitHub Release (one-click .exe + latest.json)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Nova Desktop ${{ env.RELEASE_TAG }}
+          body: |
+            Installateur Windows direct (`*-setup.exe`) pour **Nova Desktop**.
+            Double-cliquez sur le `.exe` pour installer (aucun droit administrateur requis).
+            Auto-update signé activé : `${{ env.SIGNED_RELEASE }}`.
+          files: |
+            ${{ env.NSIS_DIR }}/*-setup.exe
+            ${{ env.NSIS_DIR }}/*-setup.exe.sig
+            ${{ env.NSIS_DIR }}/latest.json
+          fail_on_unmatched_files: false
