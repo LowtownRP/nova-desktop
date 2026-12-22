@@ -1671,14 +1671,15 @@ async function syncActiveProjectToLocal(silent){
     st.textContent = 'Synchronisation VPS → PC en cours...';
   }
   try{
-    const r = await invoke('sync_project_to_local_folder', {projectId: proj, folderPath});
+    const r = await invoke('sync_project_to_local_folder', {projectId: proj, folderPath, pruneLocal: true});
     saveLinkedFolder(proj, folderPath, byId('chk-auto-sync').checked);
-    const msg = '✓ ' + r.written_count + ' fichier(s) synchronisé(s) dans ' + r.folder_path;
+    const delTxt = (r.deleted_count > 0) ? (' · ' + r.deleted_count + ' supprimé(s)') : '';
+    const msg = '✓ ' + r.written_count + ' fichier(s) synchronisé(s)' + delTxt + ' dans ' + r.folder_path;
     if(!silent){
       st.style.color = 'var(--ok)';
       st.textContent = msg;
     } else {
-      byId('sb-mode').textContent = '📂 Sync PC : ' + r.written_count + ' fichier(s) → ' + proj;
+      byId('sb-mode').textContent = '📂 Sync PC : ' + r.written_count + ' fichier(s)' + delTxt + ' → ' + proj;
     }
   }catch(err){
     if(!silent){
@@ -1702,7 +1703,8 @@ async function importSelectedFolderToVps(){
     const r = await invoke('import_local_folder', {
       folderPath,
       projectId: targetProj,
-      createIfMissing: true
+      createIfMissing: true,
+      prune: true
     });
     const finalProj = r.project_id || targetProj;
     saveLinkedFolder(finalProj, folderPath, byId('chk-auto-sync').checked);
@@ -1710,10 +1712,11 @@ async function importSelectedFolderToVps(){
     byId('project-select').value = finalProj;
     await onProjectChanged();
     st.style.color = 'var(--ok)';
+    const delTxt = (r.deleted_count > 0) ? (', ' + r.deleted_count + ' ancien(s) supprimé(s) sur VPS') : '';
     if(r.empty_folder){
-      st.textContent = '✓ Dossier vide lié au projet "' + finalProj + '" ! Tu peux coder et tout se synchronisera dedans.';
+      st.textContent = '✓ Dossier vide synchronisé avec "' + finalProj + '"' + delTxt + ' ! Tout repart proprement de zéro.';
     } else {
-      st.textContent = '✓ Projet "' + finalProj + '" prêt : ' + (r.imported_count || 0) + ' fichier(s) importé(s), lié à ' + folderPath;
+      st.textContent = '✓ Projet "' + finalProj + '" miroir PC→VPS : ' + (r.imported_count || 0) + ' fichier(s)' + delTxt + ', lié à ' + folderPath;
     }
   }catch(err){
     st.style.color = 'var(--err)';
@@ -1908,6 +1911,21 @@ async function sendPrompt(){
     activeMissionUi = createMissionActivityBlock();
     syncModes();
     try{
+      // Miroir PC -> VPS (avec suppression des fichiers retirés du PC) avant de lancer Nova
+      const linked = getLinkedFolder(project);
+      if(linked?.path && linked.autoSync !== false){
+        try{
+          const sr = await invoke('import_local_folder', {
+            folderPath: linked.path,
+            projectId: project,
+            createIfMissing: false,
+            prune: true
+          });
+          if(sr?.deleted_count > 0){
+            byId('sb-mode').textContent = '📂 Synchro pré-mission : ' + sr.deleted_count + ' fichier(s) supprimé(s) sur VPS';
+          }
+        }catch(_){}
+      }
       const res = await invoke('api_start_mission', {
         req: {
           objective: text,

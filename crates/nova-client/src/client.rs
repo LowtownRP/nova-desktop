@@ -376,9 +376,19 @@ impl NovaClient {
     }
 
     pub async fn import_project_files(&self, project: &str, files: Value) -> Result<Value, NovaError> {
+        self.import_project_files_with_prune(project, files, false)
+            .await
+    }
+
+    pub async fn import_project_files_with_prune(
+        &self,
+        project: &str,
+        files: Value,
+        prune: bool,
+    ) -> Result<Value, NovaError> {
         self.post_json(
             &format!("/api/projects/{}/import", encode_q(project)),
-            &json!({"files": files}),
+            &json!({"files": files, "prune": prune, "keep_nova_md": true}),
         )
         .await
     }

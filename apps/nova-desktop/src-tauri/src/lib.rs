@@ -706,6 +706,7 @@ async fn import_local_folder(
     folder_path: String,
     project_id: String,
     create_if_missing: Option<bool>,
+    prune: Option<bool>,
 ) -> Result<Value, String> {
     let root = std::path::PathBuf::from(folder_path.trim());
     if !root.is_dir() {
@@ -718,23 +719,26 @@ async fn import_local_folder(
             .await
             .map_err(|e| format!("Création projet échouée: {e}"))?;
     }
+    let do_prune = prune.unwrap_or(true);
     let (files, local_skipped) = scan_local_folder(&root);
-    if files.is_empty() {
+    let empty_folder = files.is_empty();
+    if empty_folder && !do_prune {
         return Ok(json!({
             "ok": true,
             "project_id": clean_proj,
             "imported_count": 0,
+            "deleted_count": 0,
             "empty_folder": true,
             "skipped": local_skipped
         }));
     }
     let mut res = c
-        .import_project_files(&clean_proj, json!(files))
+        .import_project_files_with_prune(&clean_proj, json!(files), do_prune)
         .await
         .map_err(|e| e.to_string())?;
     if let Some(obj) = res.as_object_mut() {
         obj.insert("project_id".into(), json!(clean_proj));
-        obj.insert("empty_folder".into(), json!(false));
+        obj.insert("empty_folder".into(), json!(empty_folder));
         obj.insert("local_skipped_count".into(), json!(local_skipped.len()));
     }
     Ok(res)
@@ -745,6 +749,7 @@ async fn sync_project_to_local_folder(
     state: State<'_, DesktopState>,
     project_id: String,
     folder_path: String,
+    prune_local: Option<bool>,
 ) -> Result<Value, String> {
     let root = std::path::PathBuf::from(folder_path.trim());
     if !root.is_dir() {
@@ -763,6 +768,7 @@ async fn sync_project_to_local_folder(
         .unwrap_or_default();
 
     let mut written_files: Vec<String> = Vec::new();
+    let mut remote_set: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut skipped_local = 0usize;
     for item in items {
         let Some(rel) = item.get("path").and_then(|v| v.as_str()) else {
@@ -791,7 +797,51 @@ async fn sync_project_to_local_folder(
             content.as_bytes().to_vec()
         };
         std::fs::write(&dest, bytes).map_err(|e| format!("Écriture {rel} impossible: {e}"))?;
-        written_files.push(rel.to_string());
+        let norm_rel = rel.trim().replace('\\', "/");
+        remote_set.insert(norm_rel.clone());
+        written_files.push(norm_rel);
+    }
+
+    let mut deleted_files: Vec<String> = Vec::new();
+    if prune_local.unwrap_or(true) {
+        let mut stack = vec![(canon_root.clone(), 0usize)];
+        let mut dirs_to_check = Vec::new();
+        while let Some((dir, depth)) = stack.pop() {
+            if depth > 6 {
+                continue;
+            }
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in rd.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                let Ok(ft) = entry.file_type() else { continue };
+                if ft.is_symlink() {
+                    continue;
+                }
+                if ft.is_dir() {
+                    if !is_ignored_local_dir(&name) {
+                        dirs_to_check.push(path.clone());
+                        stack.push((path, depth + 1));
+                    }
+                    continue;
+                }
+                if !ft.is_file() || is_sensitive_local_name(&name) {
+                    continue;
+                }
+                let Ok(rel_p) = path.strip_prefix(&canon_root) else { continue };
+                let rel = rel_p.to_string_lossy().replace('\\', "/");
+                if !remote_set.contains(&rel) && std::fs::remove_file(&path).is_ok() {
+                    deleted_files.push(rel);
+                }
+            }
+        }
+        // Prune empty subfolders bottom-up
+        dirs_to_check.sort_by_key(|b| std::cmp::Reverse(b.components().count()));
+        for d in dirs_to_check {
+            let _ = std::fs::remove_dir(&d);
+        }
     }
 
     Ok(json!({
@@ -800,6 +850,8 @@ async fn sync_project_to_local_folder(
         "folder_path": root.to_string_lossy().to_string(),
         "written_count": written_files.len(),
         "written_files": written_files,
+        "deleted_count": deleted_files.len(),
+        "deleted_files": deleted_files,
         "skipped_count": skipped_local + exported.get("skipped_count").and_then(|v| v.as_u64()).unwrap_or(0) as usize
     }))
 }
