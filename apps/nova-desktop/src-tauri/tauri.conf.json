@@ -42,7 +42,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM4NDYzMzEzOTFBMDhCNDgKUldSSWk2Q1JFek5HT000RjRTZjZNSjEwNWR3Z01IaEx3Q2pJanlsZ3FhM3lORHRWbXRnWncyemkK",
       "endpoints": [
         "https://github.com/LowtownRP/nova-desktop/releases/latest/download/latest.json"
       ],
