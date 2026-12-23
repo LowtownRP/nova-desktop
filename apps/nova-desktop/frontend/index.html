@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v0.9.6</title>
+<title>Nova Desktop v1.0.0</title>
 <style>
   /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
@@ -173,8 +173,21 @@
 
   .at-pop{position:absolute;bottom:100%;left:10px;margin-bottom:8px;width:360px;max-height:220px;overflow:auto;background:var(--elev);border:1px solid var(--border2);border-radius:10px;padding:6px;z-index:65}
 
-  /* Collapsible Right Inspector Pane + Sandboxed Preview */
-  .inspector{width:410px;min-height:0;background:var(--canvas);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;overflow:hidden;flex-shrink:0;contain:layout style}
+  /* Collapsible Right Inspector Pane + Sandboxed Preview + Drag Splitter + Fullscreen + Welcome */
+  .split-handle{width:8px;margin:0 -4px;cursor:col-resize;flex-shrink:0;position:relative;z-index:8;user-select:none}
+  .split-handle::after{content:"";position:absolute;top:14px;bottom:14px;left:3px;width:2px;border-radius:2px;background:transparent;transition:background .12s}
+  .split-handle:hover::after,.split-handle.dragging::after{background:#3b82f6}
+  .inspector{width:430px;min-width:320px;max-width:74vw;min-height:0;background:var(--canvas);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;overflow:hidden;flex-shrink:0;contain:layout style}
+  .inspector.preview-fullscreen{position:fixed;inset:46px 10px 28px 10px;width:auto!important;max-width:none;z-index:55;border-color:#355078;box-shadow:0 12px 44px rgba(0,0,0,.78)}
+  .welcome-screen{max-width:740px;margin:28px auto 12px;padding:10px 6px;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center}
+  .welcome-title{font-size:22px;font-weight:700;letter-spacing:.2px;color:var(--text);display:flex;align-items:center;gap:8px}
+  .welcome-sub{font-size:13px;color:var(--sec);max-width:540px;line-height:1.5}
+  .welcome-badges{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
+  .welcome-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:100%;margin-top:4px}
+  .welcome-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:12px 14px;border-radius:11px;background:var(--elev);border:1px solid var(--border2);color:var(--text);cursor:pointer}
+  .welcome-card:hover{background:var(--hover);border-color:#3b4860}
+  .welcome-card-t{font-size:12.5px;font-weight:600;color:var(--text)}
+  .welcome-card-d{font-size:11.5px;color:var(--muted);line-height:1.4}
   .tabs{display:flex;gap:2px;padding:6px 8px;background:var(--chrome);border-bottom:1px solid var(--border);flex-wrap:wrap}
   .tab{font-size:11.5px;padding:4px 8px;background:transparent;border:1px solid transparent;border-radius:6px;color:var(--muted)}
   .tab.active{background:var(--elev2);border-color:var(--border2);color:var(--text)}
@@ -209,7 +222,7 @@
 <!-- Modals -->
 <div id="setup-modal" class="modal hidden">
   <div class="modal-box" style="width:450px">
-    <div id="setup-brand" class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.9.6 — Connexion VPS</div>
+    <div id="setup-brand" class="brand"><span class="brand-spark">✦</span> Nova Desktop v1.0.0 — Connexion VPS</div>
     <div style="font-size:12px;color:var(--muted)">Profil &amp; token chiffrés dans Windows Credential Manager (aucun secret en clair).</div>
     <select id="cfg-mode">
       <option value="ssh_tunnel">Tunnel SSH intégré (compte restreint nova-tunnel)</option>
@@ -330,7 +343,7 @@
 <!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.9.6</span>
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v1.0.0</span>
 
   <div class="mode-switch" role="tablist" aria-label="Mode Nova">
     <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
@@ -414,6 +427,7 @@
       <button id="parallel-open" type="button"></button>
     </div>
     <div id="chat-scroll" class="chat-scroll">
+      <div id="welcome-screen" class="welcome-screen"></div>
       <div id="chat-box" class="chat-col"></div>
     </div>
 
@@ -499,7 +513,8 @@
     </div>
   </main>
 
-  <!-- Collapsible Right Inspector (Dev mode) -->
+  <!-- Draggable Resize Handle + Collapsible Right Inspector (Dev mode) -->
+  <div id="split-handle" class="split-handle dev-only" title="Glisser pour redimensionner (double-clic : réinitialiser)"></div>
   <section id="inspector" class="inspector dev-only">
     <div class="tabs">
       <button id="tab-btn-preview" class="tab" data-tab="preview">Preview <span id="preview-dot" class="dot ok hidden"></span></button>
@@ -517,6 +532,7 @@
         <button id="btn-prev-pc" class="active-pill" title="Largeur PC">🖥 PC</button>
         <button id="btn-prev-mob" title="Largeur Mobile 375 px">📱 375px</button>
         <button id="btn-prev-refresh" title="Actualiser">↻</button>
+        <button id="btn-prev-fullscreen" title="Agrandir / Réduire la Preview (Échap pour quitter)">⛶ Agrandir</button>
         <button id="btn-prev-browser" title="Ouvrir dans le navigateur (fichier local temporaire)">↗ Navigateur</button>
       </div>
       <div id="preview-sec-note" class="preview-sec-note">🔒 Sandbox · origine opaque (sans allow-same-origin) · CSP stricte</div>
@@ -690,6 +706,7 @@ function createMissionActivityBlock(){
   const b = document.getElementById('chat-box');
   b.appendChild(row);
   while(b.children.length > MAX_CHAT_MSGS) b.removeChild(b.firstChild);
+  syncWelcomeScreen();
   scrollChatIfNearBottom(true);
 
   const startedAt = Date.now();
@@ -831,12 +848,98 @@ function appendMsg(role, text, metaLabel, proseMode, images){
   const b = document.getElementById('chat-box');
   b.appendChild(row);
   while(b.children.length > MAX_CHAT_MSGS) b.removeChild(b.firstChild);
+  syncWelcomeScreen();
   scrollChatIfNearBottom(true);
   return { pre, metaSpan, orchBar, sourcesBar, useProse };
 }
 
+function syncWelcomeScreen(){
+  const w = byId('welcome-screen');
+  const box = byId('chat-box');
+  if(!w || !box) return;
+  const isEmpty = box.childElementCount === 0;
+  w.classList.toggle('hidden', !isEmpty);
+  if(!isEmpty) return;
+  w.replaceChildren();
+  const isChat = appMode === 'chat';
+  const title = el('div', 'welcome-title');
+  title.append(el('span', 'brand-spark', '✦'), document.createTextNode(isChat ? 'Nova Chat' : 'Nova Lead · Studio Autonome'));
+  const sub = el('div', 'welcome-sub', isChat
+    ? 'Discussion rapide 0 €, rédaction de prompts, recherche web gratuite intégrée et analyse d’images.'
+    : 'Orchestration multi-agents sur le projet « ' + curProj() + ' » : code multi-fichiers ES Modules, vérifications visuelles/VM, audit sécurité et Preview sandboxée.');
+  const badges = el('div', 'welcome-badges');
+  badges.append(
+    el('span', 'tag free', ecoMode ? 'Mode Éco · 0 € strict' : 'Auto · 0 € → ZDR'),
+    el('span', 'tag local', isChat ? 'Lecture seule · Web gratuit' : 'Prompt Caching actif · Rollback Git'),
+    el('span', 'tag active', 'Échap : fermer modales/plein écran')
+  );
+  const starters = isChat ? [
+    {t:'🌐 Recherche web & synthèse', d:'Résume l’actualité ou compare des solutions techniques à jour', p:'Fais une recherche web et compare les meilleures approches pour : '},
+    {t:'🧠 Architecture & planification', d:'Structurer un projet propre avant de passer en mode Dev', p:'Aide-moi à concevoir une architecture claire et modulaire pour : '},
+    {t:'✍️ Rédiger un prompt précis', d:'Transformer une idée rapide en cahier des charges impeccable', p:'Transforme cette idée en prompt ultra-précis pour Nova Dev : '},
+    {t:'🔍 Expliquer un concept', d:'Explication claire, concise et illustrée d’un mécanisme technique', p:'Explique-moi clairement et avec un exemple concret comment fonctionne : '}
+  ] : [
+    {t:'🎮 Créer un jeu / app multi-fichiers', d:'Génération ES Modules complète, rendu soigné 1er coup + Preview', p:'Crée une application web interactive complète en ES Modules natifs (index.html, css/style.css, js/) avec un rendu visuel exceptionnel, HUD propre haut/bas et zéro dépendance externe : '},
+    {t:'✨ Sublimer le design & la fluidité', d:'Améliorer l’esthétique, l’éclairage, le HUD et la réactivité', p:'Améliore fortement le rendu visuel, les couleurs, les animations et l’ergonomie du projet actuel sans casser la logique existante.'},
+    {t:'🛡 Auditer & corriger les bugs', d:'Analyse approfondie du code, sécurité et correctifs ciblés', p:'Audite complètement le projet actuel, liste tous les bugs fonctionnels ou visuels prouvés et corrige-les proprement.'},
+    {t:'🗺 Cartographier l’architecture', d:'Explorer rapidement les modules et dépendances du projet', p:'Explique l’architecture actuelle de ce projet et propose les 3 optimisations les plus utiles.'}
+  ];
+  const grid = el('div', 'welcome-grid');
+  for(const s of starters){
+    const btn = el('button', 'welcome-card');
+    btn.type = 'button';
+    btn.append(el('span', 'welcome-card-t', s.t), el('span', 'welcome-card-d', s.d));
+    btn.addEventListener('click', () => {
+      const inp = byId('prompt-in');
+      inp.value = s.p;
+      inp.focus();
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+      updateContextChips();
+    });
+    grid.appendChild(btn);
+  }
+  w.append(title, sub, badges, grid);
+}
+
+function togglePreviewFullscreen(force){
+  const insp = byId('inspector');
+  const btn = byId('btn-prev-fullscreen');
+  if(!insp || !btn) return;
+  const next = typeof force === 'boolean' ? force : !insp.classList.contains('preview-fullscreen');
+  if(next){
+    insp.classList.remove('hidden');
+    if(!byId('tab-btn-preview').classList.contains('active')) switchTab('preview');
+  }
+  insp.classList.toggle('preview-fullscreen', next);
+  btn.textContent = next ? '⤡ Réduire' : '⛶ Agrandir';
+  btn.classList.toggle('active-pill', next);
+  if(next){
+    try{ byId('preview-frame').focus(); }catch(_){}
+  }
+}
+
+function closeTopOverlayOrModal(){
+  let closed = false;
+  for(const pid of ['at-popover', 'model-popover-stack']){
+    const p = byId(pid);
+    if(p && !p.classList.contains('hidden')){ p.classList.add('hidden'); closed = true; }
+  }
+  if(closed) return true;
+  for(const mid of ['palette-modal', 'diag-modal', 'commit-modal', 'novamd-modal', 'project-modal', 'setup-modal']){
+    const m = byId(mid);
+    if(m && !m.classList.contains('hidden')){ m.classList.add('hidden'); return true; }
+  }
+  const insp = byId('inspector');
+  if(insp && insp.classList.contains('preview-fullscreen')){
+    togglePreviewFullscreen(false);
+    return true;
+  }
+  return false;
+}
+
 function switchTab(t, entry){
   document.getElementById('inspector').classList.remove('hidden');
+  byId('split-handle')?.classList.remove('hidden');
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   ['preview','diffs','term','files','plugins','costs'].forEach(k => document.getElementById('tab-' + k).classList.toggle('hidden', k !== t));
   if(t === 'preview'){
@@ -923,15 +1026,18 @@ function setAppMode(nextMode){
   document.getElementById('sb-mode').textContent = isChat ? 'Mode: Chat (Nova Chat · lecture seule)' : 'Mode: Dev (Nova Lead · multi-agents)';
   if(!isChat){
     byId('inspector').classList.toggle('hidden', inspectorHidden);
+    byId('split-handle')?.classList.toggle('hidden', inspectorHidden);
     if(pendingPreview){
       const entry=pendingPreview;
       pendingPreview=null;
       switchTab('preview',entry);
     }
+  } else {
+    togglePreviewFullscreen(false);
   }
   sc.scrollTop=next.busy || next.unread ? sc.scrollHeight : next.top;
   next.unread=false;
-  updateAgentPillUi(); updateContextChips(); syncModes();
+  updateAgentPillUi(); updateContextChips(); syncModes(); syncWelcomeScreen();
   if(orderedModels.length) renderModelPopover();
   loadThreads();
   input.focus();
@@ -974,6 +1080,7 @@ function updateEcoUi(){
   sb.textContent = ecoMode ? 'Éco: 0 € strict' : 'Routage: Auto (0€→ZDR · max $0.05)';
   sb.style.color = ecoMode ? 'var(--ok)' : 'var(--accent)';
   updateAgentPillUi();
+  syncWelcomeScreen();
 }
 
 function renderModelPopover(){
@@ -1421,7 +1528,7 @@ function resetConversation(){
   if(appMode==='dev') { rollbackReady=false; activeJobId=null; }
   attachedFiles=[]; attachedImages=[]; byId('prompt-in').value='';
   byId('chat-box').replaceChildren(); byId('crumb-thread').textContent=v.title;
-  updateContextChips(); syncModes();
+  updateContextChips(); syncModes(); syncWelcomeScreen();
 }
 function newThread(){
   if(views[appMode].busy || views[appMode].loading) return;
@@ -2173,6 +2280,7 @@ const COMMANDS = [
   {label:'Passer en mode 💬 Chat (Nova Chat + Web gratuit)', fn:() => setAppMode('chat')},
   {label:'Passer en mode 🛠 Dev (Nova Lead multi-agents)', fn:() => setAppMode('dev')},
   {label:'Ouvrir la Preview Web sandboxée', fn:() => { setAppMode('dev'); lastPreviewBundle=null; switchTab('preview'); }},
+  {label:'Agrandir / Réduire la Preview plein écran', fn:() => { setAppMode('dev'); togglePreviewFullscreen(); }},
   {label:'Basculer Mode Éco (0 € strict)', fn:() => { ecoMode = !ecoMode; updateEcoUi(); }},
   {label:'Éditer / Générer NOVA.md du projet', fn:() => openNovaMd()},
   {label:'Committer les modifications Git', fn:() => openCommitModal()},
@@ -2236,7 +2344,49 @@ document.querySelector('.preview-stage').addEventListener('click', () => {
   try{ byId('preview-frame').focus(); }catch(_){}
 });
 document.getElementById('btn-prev-refresh').addEventListener('click', () => loadPreview(document.getElementById('preview-entry-select').value));
+document.getElementById('btn-prev-fullscreen').addEventListener('click', () => togglePreviewFullscreen());
 document.getElementById('btn-prev-browser').addEventListener('click', openPreviewExternally);
+
+// Resizable Inspector drag splitter (persisted in localStorage)
+(() => {
+  const handle = byId('split-handle');
+  const insp = byId('inspector');
+  if(!handle || !insp) return;
+  try{
+    const savedW = parseInt(localStorage.getItem('nova_inspector_width') || '', 10);
+    if(savedW >= 320 && savedW <= 1100) insp.style.width = savedW + 'px';
+  }catch(_){}
+  let dragging = false, startX = 0, startW = 430;
+  handle.addEventListener('mousedown', e => {
+    if(e.button !== 0 || insp.classList.contains('hidden') || insp.classList.contains('preview-fullscreen')) return;
+    e.preventDefault();
+    dragging = true;
+    startX = e.clientX;
+    startW = insp.getBoundingClientRect().width;
+    handle.classList.add('dragging');
+    const fr = byId('preview-frame');
+    if(fr) fr.style.pointerEvents = 'none';
+  });
+  window.addEventListener('mousemove', e => {
+    if(!dragging) return;
+    const maxW = Math.max(460, Math.floor(window.innerWidth * 0.72));
+    const nextW = Math.max(320, Math.min(maxW, Math.round(startW + (startX - e.clientX))));
+    insp.style.width = nextW + 'px';
+  });
+  window.addEventListener('mouseup', () => {
+    if(!dragging) return;
+    dragging = false;
+    handle.classList.remove('dragging');
+    const fr = byId('preview-frame');
+    if(fr) fr.style.pointerEvents = '';
+    const finalW = Math.round(insp.getBoundingClientRect().width);
+    try{ localStorage.setItem('nova_inspector_width', String(finalW)); }catch(_){}
+  });
+  handle.addEventListener('dblclick', () => {
+    insp.style.width = '430px';
+    try{ localStorage.setItem('nova_inspector_width', '430'); }catch(_){}
+  });
+})();
 
 document.getElementById('cfg-mode').addEventListener('change', toggleConnMode);
 document.getElementById('btn-connect').addEventListener('click', () => connectVps(false));
@@ -2253,7 +2403,13 @@ document.getElementById('prompt-in').addEventListener('paste', e => {
 });
 document.getElementById('btn-close-setup').addEventListener('click', () => document.getElementById('setup-modal').classList.add('hidden'));
 document.getElementById('btn-toggle-sidebar').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('hidden'));
-document.getElementById('btn-toggle-inspector').addEventListener('click', () => document.getElementById('inspector').classList.toggle('hidden'));
+document.getElementById('btn-toggle-inspector').addEventListener('click', () => {
+  const insp = document.getElementById('inspector');
+  if(insp.classList.contains('preview-fullscreen')) togglePreviewFullscreen(false);
+  const willHide = !insp.classList.contains('hidden');
+  insp.classList.toggle('hidden', willHide);
+  byId('split-handle')?.classList.toggle('hidden', willHide);
+});
 document.getElementById('project-select').addEventListener('change', onProjectChanged);
 document.getElementById('btn-new-thread').addEventListener('click', newThread);
 document.getElementById('btn-open-project-modal').addEventListener('click', openProjectModal);
@@ -2342,6 +2498,10 @@ document.addEventListener('click', ev => {
 });
 
 window.addEventListener('keydown', e => {
+  if(e.key === 'Escape'){
+    if(closeTopOverlayOrModal()) e.preventDefault();
+    return;
+  }
   if(e.ctrlKey && e.key.toLowerCase() === 'k'){ e.preventDefault(); openPalette(); }
   if(e.ctrlKey && e.key.toLowerCase() === 'n'){ e.preventDefault(); newThread(); }
   if(e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'x'){ e.preventDefault(); cancelJob(); }
@@ -2350,6 +2510,7 @@ window.addEventListener('keydown', e => {
 updateEcoUi();
 updateWebToggleUi();
 updateAgentPillUi();
+syncWelcomeScreen();
 
 if(listen){
   listen('nova-tunnel-status', ev => {
