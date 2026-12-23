@@ -674,6 +674,83 @@ fn scan_local_folder(root: &std::path::Path) -> (Vec<Value>, Vec<Value>) {
     (files, skipped)
 }
 
+fn sanitize_local_folder_name(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches(['.', ' ']);
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return Err("Nom de dossier invalide ou vide.".into());
+    }
+    if trimmed.len() > 80 {
+        return Err("Nom de dossier trop long (max 80 caractères).".into());
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
+    {
+        return Err("Caractère interdit dans le nom de dossier Windows (< > : \" / \\ | ? *).".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+#[tauri::command]
+fn get_default_desktop_dir() -> Value {
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_default();
+    if home.is_empty() {
+        return json!({ "path": "", "exists": false });
+    }
+    let desktop = std::path::PathBuf::from(&home).join("Desktop");
+    if desktop.is_dir() {
+        return json!({ "path": desktop.to_string_lossy().to_string(), "exists": true });
+    }
+    let bureau = std::path::PathBuf::from(&home).join("Bureau");
+    if bureau.is_dir() {
+        return json!({ "path": bureau.to_string_lossy().to_string(), "exists": true });
+    }
+    json!({ "path": home, "exists": std::path::Path::new(&home).is_dir() })
+}
+
+#[tauri::command]
+async fn create_local_project_folder(
+    parent_dir: Option<String>,
+    folder_name: String,
+) -> Result<Value, String> {
+    let clean_name = sanitize_local_folder_name(&folder_name)?;
+    let parent_str = parent_dir
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            get_default_desktop_dir()
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        });
+    if parent_str.is_empty() {
+        return Err("Choisis d'abord un emplacement parent sur ton PC.".into());
+    }
+    let parent_path = std::path::PathBuf::from(&parent_str);
+    if !parent_path.is_dir() {
+        return Err(format!("L'emplacement parent n'existe pas : {parent_str}"));
+    }
+    let canon_parent = std::fs::canonicalize(&parent_path).map_err(|e| e.to_string())?;
+    let target = canon_parent.join(&clean_name);
+    if !target.starts_with(&canon_parent) {
+        return Err("Chemin de dossier non autorisé.".into());
+    }
+    std::fs::create_dir_all(&target)
+        .map_err(|e| format!("Création du dossier local impossible : {e}"))?;
+    // Return a clean display path without Windows \\?\ verbatim prefix
+    let display_path = parent_path.join(&clean_name);
+    let suggested = slugify_project_name(&clean_name);
+    Ok(json!({
+        "ok": true,
+        "path": display_path.to_string_lossy().to_string(),
+        "name": clean_name,
+        "suggested_name": suggested
+    }))
+}
+
 #[tauri::command]
 async fn pick_local_folder() -> Result<Value, String> {
     let picked = rfd::AsyncFileDialog::new()
@@ -1248,6 +1325,8 @@ pub fn run() {
             api_git_status,
             api_git_commit,
             api_import_project_files,
+            get_default_desktop_dir,
+            create_local_project_folder,
             pick_local_folder,
             import_local_folder,
             sync_project_to_local_folder,
@@ -1294,5 +1373,8 @@ mod tests {
         let canon = std::fs::canonicalize(&tmp).unwrap();
         assert!(safe_local_subpath(&canon, "assets/ref-1.jpg").is_ok());
         assert!(safe_local_subpath(&canon, "../escape.txt").is_err());
+        assert_eq!(sanitize_local_folder_name("  Mon Site Web  ").unwrap(), "Mon Site Web");
+        assert!(sanitize_local_folder_name("bad/name").is_err());
+        assert!(sanitize_local_folder_name("..").is_err());
     }
 }

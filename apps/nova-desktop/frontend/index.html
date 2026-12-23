@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v1.0.0</title>
+<title>Nova Desktop v1.0.1</title>
 <style>
   /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
@@ -222,7 +222,7 @@
 <!-- Modals -->
 <div id="setup-modal" class="modal hidden">
   <div class="modal-box" style="width:450px">
-    <div id="setup-brand" class="brand"><span class="brand-spark">✦</span> Nova Desktop v1.0.0 — Connexion VPS</div>
+    <div id="setup-brand" class="brand"><span class="brand-spark">✦</span> Nova Desktop v1.0.1 — Connexion VPS</div>
     <div style="font-size:12px;color:var(--muted)">Profil &amp; token chiffrés dans Windows Credential Manager (aucun secret en clair).</div>
     <select id="cfg-mode">
       <option value="ssh_tunnel">Tunnel SSH intégré (compte restreint nova-tunnel)</option>
@@ -280,19 +280,28 @@
     <div class="brand">📁 Projets &amp; Dossier local PC</div>
 
     <div class="card">
-      <div style="font-weight:600;margin-bottom:6px">1. Créer un nouveau projet</div>
+      <div style="font-weight:600;margin-bottom:6px">1. Créer un nouveau projet (directement sur ton PC)</div>
       <div style="display:flex;gap:6px">
-        <input id="new-proj-name" style="flex:1" placeholder="ex: mon-tetris ou Nouveau dossier" />
+        <input id="new-proj-name" style="flex:1" placeholder="ex: mon-site-web ou Mon Projet" />
         <button id="btn-proj-create" class="primary">Créer</button>
       </div>
-      <div id="proj-create-preview" style="font-size:11px;font-family:var(--mono);color:var(--muted);margin-top:4px"></div>
+      <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11.5px;color:var(--sec);cursor:pointer">
+        <input id="chk-create-local" type="checkbox" checked />
+        <span>Créer ce dossier directement sur mon PC et y écrire tous les fichiers automatiquement</span>
+      </label>
+      <div id="create-parent-row" style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap">
+        <span style="font-size:11px;color:var(--muted)">Emplacement PC :</span>
+        <span id="create-parent-path" style="font-size:11px;font-family:var(--mono);color:var(--accent);flex:1;word-break:break-all">Bureau (par défaut)</span>
+        <button id="btn-pick-parent-dir" type="button" style="font-size:11px;padding:3px 8px">📂 Emplacement…</button>
+      </div>
+      <div id="proj-create-preview" style="font-size:11px;font-family:var(--mono);color:var(--muted);margin-top:5px"></div>
       <div id="proj-create-status" style="font-size:11.5px;font-family:var(--mono);margin-top:4px"></div>
     </div>
 
     <div class="card">
-      <div style="font-weight:600;margin-bottom:6px">2. Dossier local sur ton PC Windows</div>
+      <div style="font-weight:600;margin-bottom:6px">2. Ouvrir un dossier déjà existant sur ton PC (1 clic)</div>
       <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">
-        Choisis n'importe quel dossier sur ton PC (même vide, ex. sur ton Bureau) pour y synchroniser tes fichiers VPS ou créer/importer un projet.
+        Choisis n'importe quel dossier sur ton Bureau ou ailleurs : Nova le lie immédiatement et y écrit automatiquement tous les fichiers développés.
       </div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <button id="btn-pick-folder" class="primary">📂 Choisir un dossier sur mon PC</button>
@@ -300,12 +309,12 @@
       </div>
       <div id="local-folder-path" style="font-size:11.5px;font-family:var(--mono);color:var(--accent);margin-top:8px;word-break:break-all">Aucun dossier sélectionné</div>
       <div id="local-folder-actions" class="hidden" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
-        <button id="btn-sync-vps-to-pc" class="ok">⬇ Synchroniser le projet actif → ce dossier PC</button>
-        <button id="btn-import-folder-to-vps">⬆ Créer / Importer ce dossier → VPS</button>
+        <button id="btn-sync-vps-to-pc" class="ok">⬇ Forcer la synchro → ce dossier PC</button>
+        <button id="btn-import-folder-to-vps">⬆ Re-importer ce dossier → VPS</button>
       </div>
       <label id="auto-sync-wrap" class="hidden" style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11.5px;color:var(--sec);cursor:pointer">
         <input id="chk-auto-sync" type="checkbox" checked />
-        <span>Synchroniser automatiquement vers ce dossier PC après chaque mission Dev</span>
+        <span>Écrire automatiquement chaque fichier généré par Nova dans ce dossier PC</span>
       </label>
       <div id="local-folder-status" style="font-size:11.5px;font-family:var(--mono);color:var(--muted);margin-top:6px"></div>
     </div>
@@ -343,7 +352,7 @@
 <!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v1.0.0</span>
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v1.0.1</span>
 
   <div class="mode-switch" role="tablist" aria-label="Mode Nova">
     <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
@@ -361,7 +370,8 @@
   </span>
 
   <span class="spacer"></span>
-  <button id="btn-local-sync-top" class="ghost dev-only hidden" title="Synchroniser le projet actif vers ton dossier PC lié">📂 Sync PC</button>
+  <button id="btn-open-folder-top" class="ghost dev-only hidden" title="Ouvrir le dossier PC lié dans l'Explorateur Windows">📁 Ouvrir PC</button>
+  <button id="btn-local-sync-top" class="ghost dev-only hidden" title="Synchroniser le projet actif vers ton dossier PC lié">⬇ Sync PC</button>
   <button id="btn-open-novamd" class="ghost dev-only" title="Conventions projet NOVA.md">📝 NOVA.md</button>
   <button id="btn-open-commit" class="ghost dev-only" title="Committer modifications Git">✓ Commit</button>
   <button id="btn-export-audit" class="ghost dev-only" title="Exporter rapport d'audit Markdown sur PC">⬇ Audit .md</button>
@@ -1787,8 +1797,44 @@ async function confirmCommit(){
   }catch(e){ document.getElementById('commit-status').textContent = 'Erreur: ' + String(e); }
 }
 
-// Project Create + Native Windows Folder Picker & Local PC Sync
+// Project Create + Native Windows Folder Picker & Local PC Auto-Sync
 let selectedLocalFolder = null; // {path, name, suggested_name, file_count}
+let createParentDir = '';
+
+function getSavedParentDir(){
+  try{ return localStorage.getItem('nova_default_parent_dir') || ''; }catch(_){ return ''; }
+}
+function saveParentDir(p){
+  createParentDir = p || '';
+  try{ if(p) localStorage.setItem('nova_default_parent_dir', p); }catch(_){}
+  const lbl = byId('create-parent-path');
+  if(lbl) lbl.textContent = createParentDir || 'Bureau (par défaut)';
+  updateCreatePreview();
+}
+async function ensureDefaultParentDir(){
+  const saved = getSavedParentDir();
+  if(saved){ saveParentDir(saved); return; }
+  if(!invoke) return;
+  try{
+    const d = await invoke('get_default_desktop_dir');
+    if(d && d.path) saveParentDir(d.path);
+  }catch(_){}
+}
+function updateCreatePreview(){
+  const raw = (byId('new-proj-name')?.value || '').trim();
+  const slug = slugifyProjInput(raw);
+  const prev = byId('proj-create-preview');
+  if(!prev) return;
+  if(!raw){ prev.textContent = ''; return; }
+  const useLocal = byId('chk-create-local')?.checked !== false;
+  if(useLocal && createParentDir){
+    const sep = createParentDir.includes('\\') ? '\\' : '/';
+    const base = createParentDir.replace(/[\\/]+$/, '');
+    prev.textContent = '→ Dossier PC : ' + base + sep + raw + ' (projet : ' + (slug || 'invalide') + ')';
+  } else {
+    prev.textContent = '→ ID projet : ' + (slug || '(invalide)');
+  }
+}
 
 function slugifyProjInput(raw){
   return String(raw || '')
@@ -1824,6 +1870,7 @@ function updateLocalFolderUi(){
   const autoWrap = byId('auto-sync-wrap');
   const autoChk = byId('chk-auto-sync');
   const topBtn = byId('btn-local-sync-top');
+  const openTopBtn = byId('btn-open-folder-top');
 
   if(pathText){
     pathEl.textContent = (linked && linked.path === pathText ? '🔗 Lié à ' + proj + ' : ' : '📂 Dossier choisi : ') + pathText;
@@ -1838,10 +1885,17 @@ function updateLocalFolderUi(){
     autoWrap.classList.add('hidden');
   }
   if(linked){
+    const shortFolder = linked.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || proj;
     topBtn.classList.remove('hidden');
-    topBtn.title = 'Synchroniser "' + proj + '" vers ' + linked.path;
+    topBtn.title = 'Forcer la synchro de "' + proj + '" vers ' + linked.path;
+    if(openTopBtn){
+      openTopBtn.classList.remove('hidden');
+      openTopBtn.textContent = '📁 ' + shortFolder.slice(0, 18);
+      openTopBtn.title = 'Ouvrir ' + linked.path + ' dans l\'Explorateur Windows';
+    }
   } else {
     topBtn.classList.add('hidden');
+    if(openTopBtn) openTopBtn.classList.add('hidden');
   }
 }
 
@@ -1851,9 +1905,24 @@ function openProjectModal(){
   byId('proj-create-preview').textContent = '';
   byId('local-folder-status').textContent = '';
   byId('import-status').textContent = '';
+  ensureDefaultParentDir();
   updateLocalFolderUi();
   byId('project-modal').classList.remove('hidden');
   byId('new-proj-name').focus();
+}
+
+async function pickParentDirForCreate(){
+  if(!invoke) return;
+  try{
+    const res = await invoke('pick_local_folder');
+    if(res && !res.cancelled && res.path){
+      saveParentDir(res.path);
+    }
+  }catch(err){
+    const st = byId('proj-create-status');
+    st.style.color = 'var(--err)';
+    st.textContent = 'Erreur choix emplacement : ' + String(err);
+  }
 }
 
 async function createProjectFromModal(){
@@ -1862,7 +1931,7 @@ async function createProjectFromModal(){
   const st = byId('proj-create-status');
   if(!raw){
     st.style.color = 'var(--warn)';
-    st.textContent = 'Saisis un nom de projet (ex: mon-tetris).';
+    st.textContent = 'Saisis un nom de projet (ex: mon-site-web).';
     byId('new-proj-name').focus();
     return;
   }
@@ -1872,21 +1941,35 @@ async function createProjectFromModal(){
     st.textContent = 'Nom invalide : utilise des lettres ou chiffres (ex: mon-projet).';
     return;
   }
+  const createLocal = byId('chk-create-local')?.checked !== false;
   const btn = byId('btn-proj-create');
   btn.disabled = true;
   btn.textContent = 'Création...';
   st.style.color = 'var(--muted)';
-  st.textContent = 'Création du projet "' + slug + '" sur le VPS...';
+  st.textContent = createLocal ? ('Création du dossier PC "' + raw + '" et liaison auto...') : ('Création du projet "' + slug + '"...');
   try{
+    let createdLocalPath = '';
+    if(createLocal){
+      const loc = await invoke('create_local_project_folder', {
+        parentDir: createParentDir || null,
+        folderName: raw
+      });
+      createdLocalPath = loc?.path || '';
+    }
     await invoke('api_create_project', {name: slug});
+    if(createdLocalPath){
+      saveLinkedFolder(slug, createdLocalPath, true);
+    }
     byId('new-proj-name').value = '';
     byId('proj-create-preview').textContent = '';
     await loadProjects();
     byId('project-select').value = slug;
     await onProjectChanged();
     st.style.color = 'var(--ok)';
-    st.textContent = '✓ Projet "' + slug + '" créé et sélectionné.';
-    setTimeout(() => byId('project-modal').classList.add('hidden'), 350);
+    st.textContent = createdLocalPath
+      ? ('✓ Dossier créé et lié automatiquement : ' + createdLocalPath)
+      : ('✓ Projet "' + slug + '" créé et sélectionné.');
+    setTimeout(() => byId('project-modal').classList.add('hidden'), 500);
   }catch(err){
     st.style.color = 'var(--err)';
     st.textContent = 'Erreur création : ' + String(err);
@@ -1908,11 +1991,32 @@ async function pickLocalFolderAction(){
     }
     selectedLocalFolder = res;
     updateLocalFolderUi();
+    // Auto-link & activate immediately in 1 click so files always land directly inside this PC folder!
+    const targetProj = res.suggested_name || slugifyProjInput(res.name) || curProj();
+    st.style.color = 'var(--muted)';
+    st.textContent = 'Liaison automatique de "' + res.name + '" (' + res.file_count + ' fichier(s))...';
+    const imp = await invoke('import_local_folder', {
+      folderPath: res.path,
+      projectId: targetProj,
+      createIfMissing: true,
+      prune: true
+    });
+    const finalProj = imp?.project_id || targetProj;
+    saveLinkedFolder(finalProj, res.path, true);
+    await loadProjects();
+    byId('project-select').value = finalProj;
+    await onProjectChanged();
     st.style.color = 'var(--ok)';
-    st.textContent = '✓ Dossier sélectionné (' + res.file_count + ' fichier(s) détecté(s)) — choisis Synchroniser ou Importer ci-dessus.';
+    st.textContent = '✓ Dossier lié automatiquement ! Tous les fichiers générés iront directement dans ' + res.path;
+    const sbMode = byId('sb-mode');
+    if(sbMode){
+      sbMode.style.color = 'var(--ok)';
+      sbMode.textContent = '📂 Dossier PC actif : ' + res.path;
+    }
+    setTimeout(() => byId('project-modal').classList.add('hidden'), 650);
   }catch(err){
     st.style.color = 'var(--err)';
-    st.textContent = 'Erreur sélection dossier : ' + String(err);
+    st.textContent = 'Erreur liaison dossier : ' + String(err);
   }
 }
 
@@ -2242,6 +2346,10 @@ async function rollbackJob(){
   if(appMode==='dev') appendMsg('git-rollback', JSON.stringify(r, null, 2));
   rollbackReady=false; lastPreviewBundle=null; syncModes();
   if(byId('tab-btn-preview').classList.contains('active')) loadPreview();
+  const linked = getLinkedFolder(curProj());
+  if(linked && linked.autoSync !== false){
+    syncActiveProjectToLocal(true, curProj()).catch(() => {});
+  }
   Promise.all([loadMissions(), loadActivity(), loadTree(), loadObsAndCosts()]).catch(()=>{});
 }
 async function resolveApproval(ok){
@@ -2414,11 +2522,12 @@ document.getElementById('project-select').addEventListener('change', onProjectCh
 document.getElementById('btn-new-thread').addEventListener('click', newThread);
 document.getElementById('btn-open-project-modal').addEventListener('click', openProjectModal);
 document.getElementById('btn-proj-create').addEventListener('click', createProjectFromModal);
-document.getElementById('new-proj-name').addEventListener('input', e => {
-  const raw = e.target.value.trim();
-  const slug = slugifyProjInput(raw);
-  byId('proj-create-preview').textContent = raw ? ('→ ID projet : ' + (slug || '(invalide)')) : '';
+document.getElementById('new-proj-name').addEventListener('input', updateCreatePreview);
+document.getElementById('chk-create-local').addEventListener('change', () => {
+  byId('create-parent-row')?.classList.toggle('hidden', !byId('chk-create-local').checked);
+  updateCreatePreview();
 });
+document.getElementById('btn-pick-parent-dir').addEventListener('click', pickParentDirForCreate);
 document.getElementById('new-proj-name').addEventListener('keydown', e => {
   if(e.key === 'Enter'){ e.preventDefault(); createProjectFromModal(); }
 });
@@ -2426,6 +2535,7 @@ document.getElementById('btn-pick-folder').addEventListener('click', pickLocalFo
 document.getElementById('btn-sync-vps-to-pc').addEventListener('click', () => syncActiveProjectToLocal(false));
 document.getElementById('btn-import-folder-to-vps').addEventListener('click', importSelectedFolderToVps);
 document.getElementById('btn-open-local-folder').addEventListener('click', openLinkedLocalFolder);
+document.getElementById('btn-open-folder-top').addEventListener('click', openLinkedLocalFolder);
 document.getElementById('btn-local-sync-top').addEventListener('click', () => syncActiveProjectToLocal(false));
 document.getElementById('chk-auto-sync').addEventListener('change', () => {
   const linked = getLinkedFolder(curProj());
@@ -2610,6 +2720,11 @@ function receiveMission(payload){
         activeMissionUi.detailSpan.textContent = e.preview_entry || 'index.html';
       }
       pendingPreview=e.preview_entry || 'index.html';
+      const prevSyncProj = activeMissionProject || curProj();
+      const prevLinked = getLinkedFolder(prevSyncProj);
+      if(prevLinked && prevLinked.autoSync !== false){
+        syncActiveProjectToLocal(true, prevSyncProj).catch(() => {});
+      }
       if(appMode==='dev'){
         switchTab('preview',pendingPreview);
         pendingPreview=null;
