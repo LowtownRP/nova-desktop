@@ -140,6 +140,10 @@ pub struct CreateMissionRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub eco_mode: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub routing_policy: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_cost_usd: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_paid_override: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub context_files: Vec<String>,

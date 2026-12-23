@@ -899,6 +899,8 @@ mod tests {
                 max_cycles: 1,
                 approval_timeout_secs: Some(30),
                 eco_mode: Some(true),
+                routing_policy: None,
+                max_cost_usd: None,
                 allow_paid_override: None,
                 context_files: Vec::new(),
                 dev_history: Vec::new(),

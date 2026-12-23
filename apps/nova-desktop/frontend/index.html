@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v0.9.4</title>
+<title>Nova Desktop v0.9.5</title>
 <style>
   /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
@@ -330,7 +330,7 @@
 <!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.9.4</span>
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.9.5</span>
 
   <div class="mode-switch" role="tablist" aria-label="Mode Nova">
     <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
@@ -429,15 +429,15 @@
               <button id="btn-refresh-models" class="ghost" style="padding:2px 6px;font-size:12px" title="Sonder modèles gratuits (0 €)">↻</button>
             </div>
             <div id="btn-model-auto" class="model-row selected">
-              <span class="model-row-l"><span style="color:var(--ok)">✦</span> <span>Automatique (0 € recommandé)</span></span>
+              <span class="model-row-l"><span style="color:var(--ok)">✦</span> <span>Automatique (0 € → ZDR si besoin)</span></span>
               <span class="model-row-r"><span class="tag free">auto</span><span id="auto-check">✓</span></span>
             </div>
             <div class="pop-sep"></div>
             <div id="model-pop-list" style="max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:1px"></div>
             <div class="pop-sep"></div>
             <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 6px">
-              <span style="font-size:11.5px;color:var(--sec)">Verrou 0 € strict</span>
-              <button id="btn-eco-toggle" class="pill-btn eco-on">🌱 Éco 0 €</button>
+              <span style="font-size:11.5px;color:var(--sec)">Politique routage</span>
+              <button id="btn-eco-toggle" class="pill-btn eco-on">⚡ Auto (0€ → ZDR)</button>
             </div>
             <div id="btn-toggle-usage-pop" class="model-row">
               <span class="model-row-l">📊 Voir Crédits &amp; Coûts</span>
@@ -577,7 +577,7 @@ let activeMsg = null, chatBuf = '', missionLines = [];
 let activeOrchSteps = [];
 let activeMissionUi = null;
 let modelStatusMap = {}, orderedModels = [];
-let ecoMode = true, projectFiles = [], attachedFiles = [], attachedCharsEst = {};
+let ecoMode = false, projectFiles = [], attachedFiles = [], attachedCharsEst = {};
 let attachedImages = []; // [{name, dataUrl, kb}]
 let lastPreviewBundle = null;
 let rafPending = false;
@@ -943,10 +943,12 @@ function updateAgentPillUi(){
   if(appMode === 'chat'){
     lbl.textContent = manualModelOverride ? ('Nova Chat · ' + manualModelOverride) : 'Nova Chat · Auto 0€';
   } else {
-    lbl.textContent = manualModelOverride ? ('Nova Lead · ' + manualModelOverride) : 'Nova Lead · Multi-agents 0€';
+    lbl.textContent = manualModelOverride
+      ? ('Nova Lead · ' + manualModelOverride)
+      : (ecoMode ? 'Nova Lead · Éco 0€' : 'Nova Lead · Auto (0€→ZDR)');
   }
   if(!manualModelOverride){
-    badge.textContent = 'auto';
+    badge.textContent = ecoMode ? 'éco' : 'auto';
     badge.className = 'tag free';
   } else {
     const m = modelStatusMap[manualModelOverride];
@@ -966,11 +968,12 @@ function updateWebToggleUi(){
 
 function updateEcoUi(){
   const btn = document.getElementById('btn-eco-toggle');
-  btn.textContent = ecoMode ? '🌱 Éco 0 €' : '⚡ Payant';
-  btn.className = 'pill-btn ' + (ecoMode ? 'eco-on' : 'eco-off');
+  btn.textContent = ecoMode ? '🌱 Éco 0 € strict' : '⚡ Auto (0€ → ZDR)';
+  btn.className = 'pill-btn ' + (ecoMode ? 'eco-on' : 'active-pill');
   const sb = document.getElementById('sb-eco');
-  sb.textContent = ecoMode ? 'Éco: 0 € strict' : 'Éco: OFF (jokers payants)';
-  sb.style.color = ecoMode ? 'var(--ok)' : 'var(--warn)';
+  sb.textContent = ecoMode ? 'Éco: 0 € strict' : 'Routage: Auto (0€→ZDR · max $0.05)';
+  sb.style.color = ecoMode ? 'var(--ok)' : 'var(--accent)';
+  updateAgentPillUi();
 }
 
 function renderModelPopover(){
@@ -2069,15 +2072,18 @@ async function sendPrompt(){
           }
         }catch(_){}
       }
+      const reqPolicy = ecoMode ? 'eco' : (manualModelOverride ? 'manual' : 'auto');
+      const reqModel = manualModelOverride ? ('openai/' + manualModelOverride) : 'openai/nova-fast';
       const res = await invoke('api_start_mission', {
         req: {
           objective: text,
-          model: 'openai/' + effModel,
+          model: reqModel,
           project_id: project,
           dev_history: recent,
           mode: devMode,
           max_cycles: 4,
           eco_mode: ecoMode,
+          routing_policy: reqPolicy,
           context_files: filesToSend,
           images: imgsToSend
         }
