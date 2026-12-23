@@ -285,6 +285,22 @@ impl NovaClient {
             .await
     }
 
+    pub async fn delete_mission(&self, job_id: &str) -> Result<Value, NovaError> {
+        self.delete_json(&format!("/api/missions/{job_id}")).await
+    }
+
+    pub async fn clear_missions(
+        &self,
+        project_id: Option<&str>,
+        only_failed: bool,
+    ) -> Result<Value, NovaError> {
+        self.post_json(
+            "/api/missions/clear",
+            &json!({"project_id": project_id, "only_failed": only_failed}),
+        )
+        .await
+    }
+
     pub async fn workspace_tree(&self, path: &str) -> Result<ToolOutput, NovaError> {
         self.get_json(&format!("/api/workspace/tree?path={}", encode_q(path)))
             .await

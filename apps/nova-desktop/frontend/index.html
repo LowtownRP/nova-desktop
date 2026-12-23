@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v0.9.1</title>
+<title>Nova Desktop v0.9.4</title>
 <style>
   /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
@@ -13,7 +13,12 @@
     --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
     --sans:system-ui,-apple-system,"Segoe UI",sans-serif;
   }
-  *{box-sizing:border-box}
+  *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#2c3240 transparent}
+  ::-webkit-scrollbar{width:6px;height:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:#262b36;border-radius:99px}
+  ::-webkit-scrollbar-thumb:hover{background:#3a4152}
+  ::-webkit-scrollbar-corner{background:transparent}
   body{margin:0;font-family:var(--sans);background:var(--chrome);color:var(--text);height:100vh;display:flex;flex-direction:column;overflow:hidden;font-size:13px}
   button,input,select,textarea{font-family:inherit;color:var(--text);background:var(--elev);border:1px solid var(--border2);border-radius:8px;font-size:12.5px}
   button{cursor:pointer;padding:5px 10px;font-weight:500;display:inline-flex;align-items:center;gap:5px}
@@ -61,13 +66,20 @@
   .new-conv-btn{width:100%;justify-content:flex-start;padding:8px 11px;border-radius:10px;background:var(--elev);border:1px solid var(--border2);font-weight:600}
   .nav-link{width:100%;justify-content:flex-start;padding:6px 9px;border-radius:8px;background:transparent;border:none;color:var(--sec);font-size:12.5px}
   .nav-link:hover{background:var(--elev);color:var(--text)}
-  .side-sec-hdr{font-size:11px;color:var(--muted);padding:6px 8px 2px;display:flex;align-items:center;justify-content:space-between}
-  .side-scroll{flex:1;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:2px}
-  .side-row{padding:6px 9px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--sec);font-size:12.5px}
+  .side-sec-hdr{font-size:11px;color:var(--muted);padding:6px 8px 2px;display:flex;align-items:center;justify-content:space-between;gap:6px}
+  .side-hdr-acts{display:inline-flex;align-items:center;gap:4px}
+  .side-hdr-btn{padding:1px 6px;font-size:10.5px;border-radius:6px;color:var(--muted);background:transparent;border:1px solid transparent}
+  .side-hdr-btn:hover{color:var(--text);background:var(--elev);border-color:var(--border2)}
+  .side-hdr-btn.armed{color:#fef2f2;background:#7f1d1d;border-color:#ef4444}
+  .side-scroll{flex:1;overflow-y:auto;overflow-x:hidden;min-height:0;display:flex;flex-direction:column;gap:2px;padding-right:2px}
+  .side-row{padding:6px 8px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--sec);font-size:12.5px}
   .side-row:hover{background:var(--elev);color:var(--text)}
   .side-row.active{background:var(--elev2);color:var(--text);border:1px solid var(--border2)}
-  .side-row-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+  .side-row-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
   .side-row-meta{font-size:11px;color:var(--muted);flex-shrink:0}
+  .side-row-del{opacity:0;padding:0 5px;height:20px;min-width:20px;justify-content:center;border-radius:6px;background:transparent;border:1px solid transparent;color:var(--muted);font-size:12px;line-height:1;flex-shrink:0}
+  .side-row:hover .side-row-del,.side-row:focus-within .side-row-del,.side-row-del.armed{opacity:1}
+  .side-row-del:hover{color:#fca5a5;background:#3b1114;border-color:#7f1d1d}
   .side-footer{padding-top:6px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:3px}
 
   /* Center conversation canvas */
@@ -318,7 +330,7 @@
 <!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.9.2</span>
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.9.4</span>
 
   <div class="mode-switch" role="tablist" aria-label="Mode Nova">
     <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
@@ -372,10 +384,22 @@
     <button id="btn-open-preview-side" class="nav-link dev-only">🌐 Ouvrir Preview Web</button>
     <button id="btn-palette" class="nav-link">⌘ Palette (Ctrl+K)</button>
 
-    <div class="side-sec-hdr dev-only"><span>Missions</span><button id="btn-reload-missions" class="ghost" style="padding:1px 5px;font-size:11px">↻</button></div>
-    <div id="jobs-list" class="dev-only" style="max-height:22%;overflow:auto;display:flex;flex-direction:column;gap:2px"></div>
+    <div class="side-sec-hdr dev-only">
+      <span>Missions</span>
+      <span class="side-hdr-acts">
+        <button id="btn-clear-missions" type="button" class="side-hdr-btn" title="Effacer les missions terminées/échouées du projet">Nettoyer</button>
+        <button id="btn-reload-missions" type="button" class="ghost" style="padding:1px 5px;font-size:11px" title="Rafraîchir">↻</button>
+      </span>
+    </div>
+    <div id="jobs-list" class="dev-only" style="max-height:22%;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:2px;padding-right:2px"></div>
 
-    <div class="side-sec-hdr"><span id="threads-sec-title">Discussions Dev</span><span id="threads-count" style="font-size:10px"></span></div>
+    <div class="side-sec-hdr">
+      <span id="threads-sec-title">Discussions Dev</span>
+      <span class="side-hdr-acts">
+        <button id="btn-clear-threads" type="button" class="side-hdr-btn" title="Supprimer les discussions affichées">Nettoyer</button>
+        <span id="threads-count" style="font-size:10px"></span>
+      </span>
+    </div>
     <div id="threads-list" class="side-scroll"></div>
 
     <div class="side-footer">
@@ -1260,6 +1284,99 @@ async function onProjectChanged(){
   await Promise.all([loadTree(), loadThreads(), loadMissions(), loadActivity()]);
   updateLocalFolderUi();
 }
+function smartShortTitle(raw, maxLen){
+  const limit = maxLen || 38;
+  let txt = String(raw || '').trim();
+  txt = txt.replace(/^\[🖼[^\]]*\]\s*/, '').replace(/^🖼\s*\d+\s*image\(s\)[^\n]*\n?/, '').trim();
+  if(!txt) return 'Discussion';
+
+  const head = txt.slice(0, 450);
+  const genericBold = /^(propre|sans\s+aucun\s+bug|unique\s+fichier|seul\s+fichier|architecture|contraintes|règles|regles|important|attention|zéro|zero|objectif)/i;
+  const boldRe = /\*\*([^*\n]{2,64})\*\*/g;
+  let m;
+  while((m = boldRe.exec(head)) !== null){
+    let cand = m[1].replace(/\s+/g, ' ').replace(/^[\s:;\-–—]+|[\s:;\-–—]+$/g, '');
+    if(!cand || genericBold.test(cand)) continue;
+    const q = cand.match(/["«“]([^"»”]{2,36})["»”]/);
+    if(q){
+      const inner = q[1].trim();
+      let prefix = cand.replace(/\s*\(["«“][^"»”]+["»”]\)/, '').trim();
+      if(prefix.length > 18) prefix = prefix.split(/\s+/).slice(0, 2).join(' ');
+      cand = (prefix && !prefix.toLowerCase().includes(inner.toLowerCase())) ? (inner + ' — ' + prefix) : inner;
+    } else {
+      cand = cand.replace(/\s*\([^)]{6,}\)\s*$/, '').trim();
+    }
+    if(cand.length >= 3){
+      return cand.length > limit ? (cand.slice(0, limit - 1).trimEnd() + '…') : cand;
+    }
+  }
+
+  const lines = txt.split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const personaRe = /^(tu es un|tu es une|agis en|agis comme|comporte-toi|you are a|act as a)\b/i;
+  const useful = lines.filter(l => !personaRe.test(l));
+  let pick = (useful[0] || lines[0] || 'Discussion').replace(/[`*_#]+/g, '').trim();
+  pick = pick.replace(/^(ta mission est de|ton objectif est de|objectif\s*:|mission\s*:)\s*/i, '').trim();
+  pick = pick.replace(/^(créer|creer|crée-moi|cree-moi|crée|cree)\s+(une?\s+version\s+arcade[^d]*de\s+|une?\s+jeu\s+|une?\s+simple\s+|une?\s+|le\s+|la\s+)?/i, '').trim();
+  if(pick) pick = pick.charAt(0).toUpperCase() + pick.slice(1);
+  else pick = 'Discussion';
+  return pick.length > limit ? (pick.slice(0, limit - 1).trimEnd() + '…') : pick;
+}
+
+let cachedThreadsList = [];
+const armedClearTimers = {};
+function armTwoClick(btnId, idleLabel, onConfirm){
+  const btn = document.getElementById(btnId);
+  if(!btn) return;
+  if(btn.classList.contains('armed')){
+    clearTimeout(armedClearTimers[btnId]);
+    btn.classList.remove('armed');
+    btn.textContent = idleLabel;
+    onConfirm();
+    return;
+  }
+  btn.classList.add('armed');
+  btn.textContent = 'Confirmer ?';
+  clearTimeout(armedClearTimers[btnId]);
+  armedClearTimers[btnId] = setTimeout(() => {
+    btn.classList.remove('armed');
+    btn.textContent = idleLabel;
+  }, 4000);
+}
+
+async function deleteThreadRow(tid){
+  const v = views[appMode];
+  if(v.busy && v.id === tid) return;
+  try{
+    await invoke('api_delete_thread', {threadId: tid});
+    if(v.id === tid) resetConversation();
+    await loadThreads();
+  }catch(_){}
+}
+
+async function clearListedThreads(){
+  const v = views[appMode];
+  const targets = cachedThreadsList.filter(t => !(v.busy && t.id === v.id));
+  if(!targets.length) return;
+  const activeDeleted = targets.some(t => t.id === v.id);
+  await Promise.allSettled(targets.map(t => invoke('api_delete_thread', {threadId: t.id})));
+  if(activeDeleted && !v.busy) resetConversation();
+  await loadThreads();
+}
+
+async function deleteMissionRow(jobId){
+  try{
+    await invoke('api_delete_mission', {jobId});
+    await loadMissions();
+  }catch(_){}
+}
+
+async function clearProjectMissions(){
+  try{
+    await invoke('api_clear_missions', {projectId: curProj(), onlyFailed: false});
+    await loadMissions();
+  }catch(_){}
+}
+
 async function loadThreads(){
   const revision=++listsRevision;
   try{
@@ -1269,14 +1386,23 @@ async function loadThreads(){
     const box = document.getElementById('threads-list');
     box.replaceChildren();
     const list = (d.threads || []).slice(0, 40);
+    cachedThreadsList = list;
     document.getElementById('threads-count').textContent = String(list.length);
+    const clrBtn = document.getElementById('btn-clear-threads');
+    if(clrBtn) clrBtn.classList.toggle('hidden', list.length === 0);
     if(!list.length){
       box.appendChild(el('div', 'side-row-meta', appMode === 'chat' ? 'Aucune discussion Chat' : 'Aucune session Dev'));
       return;
     }
     for(const t of list){
       const row = el('div', 'side-row' + (t.id === views[appMode].id ? ' active' : ''));
-      row.append(el('span', 'side-row-title', t.title || 'Discussion'), el('span', 'side-row-meta', String(t.message_count)));
+      const displayTitle = smartShortTitle(t.title || 'Discussion', 32);
+      row.title = t.title || displayTitle;
+      const delBtn = el('button', 'side-row-del', '×');
+      delBtn.type = 'button';
+      delBtn.title = 'Supprimer cette discussion';
+      delBtn.addEventListener('click', ev => { ev.stopPropagation(); deleteThreadRow(t.id); });
+      row.append(el('span', 'side-row-title', displayTitle), el('span', 'side-row-meta', String(t.message_count)), delBtn);
       row.addEventListener('click', () => openThread(t.id));
       box.appendChild(row);
     }
@@ -1420,12 +1546,28 @@ async function loadMissions(){
   if(project!==curProj()) return;
   const box = document.getElementById('jobs-list');
   box.replaceChildren();
-  for(const j of (d.missions || []).filter(j=>j.project_id===project).slice(0, 8)){
+  const list = (d.missions || []).filter(j=>j.project_id===project).slice(0, 12);
+  const clrBtn = document.getElementById('btn-clear-missions');
+  if(clrBtn) clrBtn.classList.toggle('hidden', !list.some(j => ['completed','failed','cancelled'].includes(j.status)));
+  if(!list.length){
+    box.appendChild(el('div', 'side-row-meta', 'Aucune mission récente'));
+    return;
+  }
+  for(const j of list){
     const row = el('div', 'side-row');
+    const shortObj = smartShortTitle(j.objective || j.job_id || '', 24);
+    row.title = (j.objective || j.job_id || '') + ' [' + j.status + ']';
     row.append(
-      el('span', 'side-row-title', String(j.objective || j.job_id || '').slice(0, 22)),
+      el('span', 'side-row-title', shortObj),
       el('span', 'tag ' + (j.status === 'completed' ? 'ok' : j.status === 'failed' ? 'err' : 'warn'), j.status)
     );
+    if(['completed','failed','cancelled'].includes(j.status)){
+      const delBtn = el('button', 'side-row-del', '×');
+      delBtn.type = 'button';
+      delBtn.title = 'Supprimer cette mission';
+      delBtn.addEventListener('click', ev => { ev.stopPropagation(); deleteMissionRow(j.job_id); });
+      row.appendChild(delBtn);
+    }
     box.appendChild(row);
   }
 }
@@ -1839,9 +1981,10 @@ async function sendPrompt(){
   const revision=view.revision;
   let threadPromise=Promise.resolve(view.id);
   if(!view.id){
-    view.title=text.slice(0,42);
+    const niceTitle = smartShortTitle(text, 44);
+    view.title=niceTitle;
     byId('crumb-thread').textContent=view.title;
-    threadPromise=invoke('api_create_thread',{projectId:project,title:text.slice(0,60),model:effModel,mode})
+    threadPromise=invoke('api_create_thread',{projectId:project,title:niceTitle,model:effModel,mode})
       .then(r=>{
         const tid=r.thread?.id || null;
         if(view.revision===revision) view.id=tid;
@@ -2140,6 +2283,8 @@ document.getElementById('btn-toggle-usage-pop').addEventListener('click', ev => 
 document.getElementById('btn-refresh-models').addEventListener('click', ev => { ev.stopPropagation(); loadModels(true); });
 document.getElementById('btn-attach-at').addEventListener('click', ev => { ev.stopPropagation(); openAtPopover(''); });
 document.getElementById('btn-reload-missions').addEventListener('click', loadMissions);
+document.getElementById('btn-clear-missions').addEventListener('click', () => armTwoClick('btn-clear-missions', 'Nettoyer', clearProjectMissions));
+document.getElementById('btn-clear-threads').addEventListener('click', () => armTwoClick('btn-clear-threads', 'Nettoyer', clearListedThreads));
 document.getElementById('btn-reload-tree').addEventListener('click', loadTree);
 document.getElementById('btn-search').addEventListener('click', runSearch);
 document.getElementById('rg-q').addEventListener('keydown', e => { if(e.key === 'Enter') runSearch(); });

@@ -989,6 +989,24 @@ async fn api_cancel_mission(state: State<'_, DesktopState>, job_id: String) -> R
 }
 
 #[tauri::command]
+async fn api_delete_mission(state: State<'_, DesktopState>, job_id: String) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    c.delete_mission(&job_id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn api_clear_missions(
+    state: State<'_, DesktopState>,
+    project_id: Option<String>,
+    only_failed: Option<bool>,
+) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    c.clear_missions(project_id.as_deref(), only_failed.unwrap_or(false))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn api_approve_mission(
     state: State<'_, DesktopState>,
     job_id: String,
@@ -1243,6 +1261,8 @@ pub fn run() {
             api_list_missions,
             api_start_mission,
             api_cancel_mission,
+            api_delete_mission,
+            api_clear_missions,
             api_approve_mission,
             api_rollback_mission,
             api_stop_chat,
