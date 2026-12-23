@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::{
     process::Stdio,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex as StdMutex,
+    },
     time::{Duration, Instant, SystemTime},
 };
 use tauri::{AppHandle, Emitter};
@@ -83,14 +86,16 @@ async fn probe_local_port(port: u16) -> bool {
 
 pub struct ManagedSshTunnel {
     child: Mutex<Option<Child>>,
+    child_pid: StdMutex<Option<u32>>,
     status: Mutex<TunnelStatus>,
-    stop_flag: Mutex<bool>,
+    stop_flag: AtomicBool,
 }
 
 impl ManagedSshTunnel {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             child: Mutex::new(None),
+            child_pid: StdMutex::new(None),
             status: Mutex::new(TunnelStatus {
                 active: false,
                 state: "stopped".into(),
@@ -98,7 +103,7 @@ impl ManagedSshTunnel {
                 last_error: None,
                 reconnect_attempts: 0,
             }),
-            stop_flag: Mutex::new(false),
+            stop_flag: AtomicBool::new(false),
         })
     }
 
@@ -106,8 +111,40 @@ impl ManagedSshTunnel {
         self.status.lock().await.clone()
     }
 
+    /// Synchronous teardown for window close / app exit so no orphan `ssh.exe` stays alive on Windows.
+    pub fn stop_sync(&self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        let pid = self.child_pid.lock().ok().and_then(|mut g| g.take());
+        if let Some(pid) = pid {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x08000000;
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status();
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = std::process::Command::new("kill")
+                    .args(["-TERM", &pid.to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+    }
+
     pub async fn stop(&self) {
-        *self.stop_flag.lock().await = true;
+        self.stop_flag.store(true, Ordering::SeqCst);
+        if let Ok(mut g) = self.child_pid.lock() {
+            *g = None;
+        }
         if let Some(mut c) = self.child.lock().await.take() {
             let _ = c.kill().await;
         }
@@ -138,7 +175,7 @@ impl ManagedSshTunnel {
         };
 
         self.stop().await;
-        *self.stop_flag.lock().await = false;
+        self.stop_flag.store(false, Ordering::SeqCst);
 
         let local_url = format!("http://127.0.0.1:{}", validated.local_port);
         let mgr = self.clone();
@@ -149,7 +186,7 @@ impl ManagedSshTunnel {
             let mut attempts: u32 = 0;
 
             loop {
-                if *mgr.stop_flag.lock().await {
+                if mgr.stop_flag.load(Ordering::SeqCst) {
                     break;
                 }
                 {
@@ -189,12 +226,15 @@ impl ManagedSshTunnel {
                 match cmd.spawn() {
                     Ok(mut child) => {
                         let mut stderr_pipe = child.stderr.take();
+                        if let Ok(mut gp) = mgr.child_pid.lock() {
+                            *gp = child.id();
+                        }
                         *mgr.child.lock().await = Some(child);
 
                         // Wait briefly for port to bind before marking connected
                         let mut bound = false;
                         for _ in 0..32 {
-                            if *mgr.stop_flag.lock().await {
+                            if mgr.stop_flag.load(Ordering::SeqCst) {
                                 break;
                             }
                             if probe_local_port(cfg_clone.local_port).await {
@@ -241,7 +281,7 @@ impl ManagedSshTunnel {
 
                             loop {
                                 tokio::time::sleep(Duration::from_secs(2)).await;
-                                if *mgr.stop_flag.lock().await {
+                                if mgr.stop_flag.load(Ordering::SeqCst) {
                                     break;
                                 }
 
@@ -272,6 +312,9 @@ impl ManagedSshTunnel {
                                 };
 
                                 if woke_from_sleep || socket_dead {
+                                    if let Ok(mut gp) = mgr.child_pid.lock() {
+                                        *gp = None;
+                                    }
                                     if let Some(mut c) = mgr.child.lock().await.take() {
                                         let _ = c.kill().await;
                                     }
@@ -312,8 +355,13 @@ impl ManagedSshTunnel {
                                     break;
                                 }
                             }
-                        } else if let Some(mut c) = mgr.child.lock().await.take() {
-                            let _ = c.kill().await;
+                        } else {
+                            if let Ok(mut gp) = mgr.child_pid.lock() {
+                                *gp = None;
+                            }
+                            if let Some(mut c) = mgr.child.lock().await.take() {
+                                let _ = c.kill().await;
+                            }
                         }
                     }
                     Err(e) => {
@@ -327,7 +375,7 @@ impl ManagedSshTunnel {
                     }
                 }
 
-                if *mgr.stop_flag.lock().await {
+                if mgr.stop_flag.load(Ordering::SeqCst) {
                     break;
                 }
                 tokio::time::sleep(Duration::from_secs(backoff_secs)).await;

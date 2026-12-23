@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v0.9.5</title>
+<title>Nova Desktop v0.9.6</title>
 <style>
   /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
@@ -209,7 +209,7 @@
 <!-- Modals -->
 <div id="setup-modal" class="modal hidden">
   <div class="modal-box" style="width:450px">
-    <div class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.9.2 — Connexion VPS</div>
+    <div id="setup-brand" class="brand"><span class="brand-spark">✦</span> Nova Desktop v0.9.6 — Connexion VPS</div>
     <div style="font-size:12px;color:var(--muted)">Profil &amp; token chiffrés dans Windows Credential Manager (aucun secret en clair).</div>
     <select id="cfg-mode">
       <option value="ssh_tunnel">Tunnel SSH intégré (compte restreint nova-tunnel)</option>
@@ -330,7 +330,7 @@
 <!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.9.5</span>
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v0.9.6</span>
 
   <div class="mode-switch" role="tablist" aria-label="Mode Nova">
     <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
@@ -475,7 +475,7 @@
 
         <div id="ctx-chips-bar" class="chips-bar hidden"></div>
 
-        <textarea id="prompt-in" class="composer-ta" placeholder="Demande à Nova Lead (multi-agents gratuits)… Entrée pour envoyer, Maj+Entrée pour nouvelle ligne"></textarea>
+        <textarea id="prompt-in" class="composer-ta" placeholder="Demande à Nova Lead (Auto 0€ → ZDR)… Entrée pour envoyer, Maj+Entrée pour nouvelle ligne"></textarea>
 
         <div class="composer-bar">
           <input id="img-upload-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple class="hidden" />
@@ -555,7 +555,7 @@
 <div class="statusbar">
   <span id="sb-conn" class="sb-click">Déconnecté</span>
   <span id="sb-mode" style="color:var(--accent)">Mode: Dev (Nova Lead)</span>
-  <span id="sb-eco" style="color:var(--ok)">Éco: 0 € strict</span>
+  <span id="sb-eco" style="color:var(--accent)">Routage: Auto (0€→ZDR · max $0.05)</span>
   <span id="sb-budget" class="sb-click">Crédit: —</span>
   <span id="sb-backup" class="sb-click">Backup: —</span>
   <span class="spacer"></span>
@@ -572,7 +572,7 @@ const SENSITIVE_RE = /(?:^|\/)(?:\.env(?:\..+)?|.*\.(?:key|pem|p12|pfx|jks)|id_r
 let appMode = 'dev'; // 'chat' | 'dev'
 let webSearchPref = 'auto'; // 'auto' | 'on' | 'off'
 let manualModelOverride = null; // null => automatic free agent model
-let activeJobId = null, pendingApprovalId = null;
+let activeJobId = null, activeMissionProject = null, pendingApprovalId = null;
 let activeMsg = null, chatBuf = '', missionLines = [];
 let activeOrchSteps = [];
 let activeMissionUi = null;
@@ -919,7 +919,7 @@ function setAppMode(nextMode){
   document.getElementById('btn-new-thread').textContent = isChat ? '+ Nouvelle discussion Chat' : '+ Nouvelle session Dev';
   document.getElementById('prompt-in').placeholder = isChat
     ? 'Écris à Nova Chat (Entrée pour envoyer, Maj+Entrée pour nouvelle ligne)…'
-    : 'Demande à Nova Lead (multi-agents gratuits)… Entrée pour envoyer, @ pour un fichier';
+    : 'Demande à Nova Lead (Auto 0€ → ZDR)… Entrée pour envoyer, @ pour un fichier';
   document.getElementById('sb-mode').textContent = isChat ? 'Mode: Chat (Nova Chat · lecture seule)' : 'Mode: Dev (Nova Lead · multi-agents)';
   if(!isChat){
     byId('inspector').classList.toggle('hidden', inspectorHidden);
@@ -1059,6 +1059,11 @@ async function loadPreview(requestedEntry){
     }
     if(d.entry) sel.value = d.entry;
     // CRITICAL SECURITY: srcdoc inside sandbox="allow-scripts" (NO allow-same-origin) + strict CSP meta tag
+    frame.onload = () => {
+      if(document.activeElement !== byId('prompt-in') && byId('tab-btn-preview').classList.contains('active')){
+        try{ frame.focus(); }catch(_){}
+      }
+    };
     frame.srcdoc = withDiagnostics(d.bundled_html || '',revision);
     const blocked = (d.blocked_external || []).length;
     note.textContent = '🔒 Sandbox · origine opaque · CSP stricte · ' + d.entry + ' (' + d.bytes + ' o' + (blocked ? (', ' + blocked + ' ext. bloqué') : '') + ')';
@@ -1072,9 +1077,8 @@ async function loadPreview(requestedEntry){
 }
 
 async function openPreviewExternally(){
-  if(!lastPreviewBundle || !lastPreviewBundle.bundled_html){
-    await loadPreview();
-  }
+  const selEntry = byId('preview-entry-select')?.value || undefined;
+  await loadPreview(selEntry);
   if(!lastPreviewBundle || !lastPreviewBundle.bundled_html) return;
   try{
     const r = await invoke('open_preview_in_browser', {
@@ -1805,10 +1809,10 @@ async function pickLocalFolderAction(){
   }
 }
 
-async function syncActiveProjectToLocal(silent){
-  const proj = curProj();
+async function syncActiveProjectToLocal(silent, targetProj){
+  const proj = targetProj || curProj();
   const linked = getLinkedFolder(proj);
-  const folderPath = selectedLocalFolder?.path || linked?.path;
+  const folderPath = (!targetProj && selectedLocalFolder?.path) || linked?.path;
   if(!folderPath) return;
   const st = byId('local-folder-status');
   if(!silent){
@@ -1817,19 +1821,26 @@ async function syncActiveProjectToLocal(silent){
   }
   try{
     const r = await invoke('sync_project_to_local_folder', {projectId: proj, folderPath, pruneLocal: true});
-    saveLinkedFolder(proj, folderPath, byId('chk-auto-sync').checked);
+    const autoPref = linked ? (linked.autoSync !== false) : byId('chk-auto-sync').checked;
+    saveLinkedFolder(proj, folderPath, silent ? autoPref : byId('chk-auto-sync').checked);
     const delTxt = (r.deleted_count > 0) ? (' · ' + r.deleted_count + ' supprimé(s)') : '';
     const msg = '✓ ' + r.written_count + ' fichier(s) synchronisé(s)' + delTxt + ' dans ' + r.folder_path;
     if(!silent){
       st.style.color = 'var(--ok)';
       st.textContent = msg;
     } else {
-      byId('sb-mode').textContent = '📂 Sync PC : ' + r.written_count + ' fichier(s)' + delTxt + ' → ' + proj;
+      const sbMode = byId('sb-mode');
+      sbMode.style.color = 'var(--ok)';
+      sbMode.textContent = '📂 Sync PC : ' + r.written_count + ' fichier(s)' + delTxt + ' → ' + proj;
     }
   }catch(err){
     if(!silent){
       st.style.color = 'var(--err)';
       st.textContent = 'Erreur synchro PC : ' + String(err);
+    } else {
+      const sbMode = byId('sb-mode');
+      sbMode.style.color = 'var(--warn)';
+      sbMode.textContent = '⚠ Sync PC (' + proj + ') : ' + String(err).slice(0, 60);
     }
   }
 }
@@ -2052,7 +2063,7 @@ async function sendPrompt(){
     }
   } else {
     const devMode=byId('dev-exec-mode').value || 'auto';
-    activeJobId=null; earlyEvents=[]; pendingApprovalId=null; rollbackReady=false;
+    activeJobId=null; activeMissionProject=project; earlyEvents=[]; pendingApprovalId=null; rollbackReady=false;
     missionLines=[]; activeOrchSteps=[];
     activeMissionUi = createMissionActivityBlock();
     syncModes();
@@ -2143,9 +2154,19 @@ async function checkUpdate(manual){
     }
   }catch(e){ if(manual) appendMsg('updater', 'Vérification MAJ: ' + String(e)); }
 }
+let updateDownloadedBytes = 0;
 async function installUpdate(){
-  document.getElementById('update-text').textContent = 'Téléchargement et vérification signature Ed25519...';
-  await invoke('install_signed_update');
+  const btn = byId('btn-install-update');
+  const txt = byId('update-text');
+  updateDownloadedBytes = 0;
+  btn.disabled = true;
+  txt.textContent = 'Téléchargement et vérification signature Ed25519...';
+  try{
+    await invoke('install_signed_update');
+  }catch(e){
+    btn.disabled = false;
+    txt.textContent = 'Erreur mise à jour signée : ' + String(e);
+  }
 }
 
 const COMMANDS = [
@@ -2210,6 +2231,9 @@ document.getElementById('btn-prev-mob').addEventListener('click', () => {
   document.getElementById('preview-frame').classList.add('mobile');
   document.getElementById('btn-prev-mob').classList.add('active-pill');
   document.getElementById('btn-prev-pc').classList.remove('active-pill');
+});
+document.querySelector('.preview-stage').addEventListener('click', () => {
+  try{ byId('preview-frame').focus(); }catch(_){}
 });
 document.getElementById('btn-prev-refresh').addEventListener('click', () => loadPreview(document.getElementById('preview-entry-select').value));
 document.getElementById('btn-prev-browser').addEventListener('click', openPreviewExternally);
@@ -2357,6 +2381,18 @@ if(listen){
       if(m.sources) renderSourcesBar(activeMsg.sourcesBar, m.sources);
     }
   });
+  listen('nova-update-progress', ev => {
+    const p = ev.payload || {};
+    updateDownloadedBytes += Number(p.chunk || 0);
+    const total = Number(p.total || 0);
+    const kb = Math.round(updateDownloadedBytes / 1024);
+    const txt = byId('update-text');
+    if(txt){
+      txt.textContent = total > 0
+        ? ('Téléchargement MAJ signée : ' + Math.min(100, Math.round((updateDownloadedBytes / total) * 100)) + '% (' + kb + ' Ko)…')
+        : ('Téléchargement MAJ signée : ' + kb + ' Ko…');
+    }
+  });
   listen('nova-mission-event', ev => receiveMission(ev.payload));
   listen('nova-mission-disconnected', ev => receiveMission({...ev.payload,disconnected:true}));
 }
@@ -2428,9 +2464,10 @@ function receiveMission(payload){
       const didModify = e.status==='completed' && e.actual_model!=='nova-preview' && e.cycles_used !== 0;
       rollbackReady=didModify;
       if(didModify){
-        const linked = getLinkedFolder(curProj());
+        const syncProj = activeMissionProject || curProj();
+        const linked = getLinkedFolder(syncProj);
         if(linked && linked.autoSync !== false){
-          syncActiveProjectToLocal(true).catch(() => {});
+          syncActiveProjectToLocal(true, syncProj).catch(() => {});
         }
       }
       const done=e.status==='completed' ? 'Mission terminée' : e.status==='cancelled'?'Mission annulée':'Mission en échec';
@@ -2459,8 +2496,11 @@ function receiveMission(payload){
 if(invoke){
   invoke('get_app_version').then(v => {
     if(v){
+      document.title = 'Nova Desktop v' + v;
       const b = document.getElementById('app-brand');
       b.replaceChildren(el('span', 'brand-spark', '✦'), document.createTextNode(' Nova v' + v));
+      const sb = document.getElementById('setup-brand');
+      if(sb) sb.replaceChildren(el('span', 'brand-spark', '✦'), document.createTextNode(' Nova Desktop v' + v + ' — Connexion VPS'));
     }
   }).catch(() => {});
   let savedMode = 'dev';

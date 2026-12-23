@@ -1216,10 +1216,7 @@ pub fn run() {
         .on_window_event(|win, ev| {
             if matches!(ev, tauri::WindowEvent::Destroyed) {
                 let st = win.state::<DesktopState>();
-                let tunnel = st.tunnel.clone();
-                tauri::async_runtime::spawn(async move {
-                    tunnel.stop().await;
-                });
+                st.tunnel.stop_sync();
             }
         })
         .invoke_handler(tauri::generate_handler![
