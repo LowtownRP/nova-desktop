@@ -151,6 +151,10 @@ pub struct CreateMissionRequest {
     pub dev_history: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub videos: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_meta: Option<serde_json::Value>,
 }
 
 fn default_cycles() -> u8 {
@@ -266,6 +270,10 @@ pub struct ChatStreamRequest {
     pub context_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub videos: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_meta: Option<serde_json::Value>,
 }
 
 fn default_true() -> bool {
@@ -318,6 +326,10 @@ pub struct ChatAssistRequest {
     pub project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub videos: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_meta: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -383,4 +395,22 @@ pub struct ToolOutput {
     pub meta: Option<Value>,
     #[serde(default)]
     pub data: Option<Value>,
+}
+
+
+#[cfg(test)]
+mod video_tests {
+    use super::*;
+
+    #[test]
+    fn test_video_meta_serde() {
+        let json_in = r#"{"objective":"Reproduis la video","project_id":"demo","mode":"auto","max_cycles":3,"images":["data:image/jpeg;base64,abc"],"video_meta":{"name":"demo.mp4","duration_s":6.0,"frames":8}}"#;
+        let req: CreateMissionRequest = serde_json::from_str(json_in).expect("deserialize CreateMissionRequest");
+        assert_eq!(req.images.len(), 1);
+        assert!(req.videos.is_empty());
+        assert_eq!(req.video_meta.as_ref().unwrap()["frames"], 8);
+        let ser = serde_json::to_string(&req).expect("serialize");
+        assert!(ser.contains("video_meta"));
+        assert!(!ser.contains(r#""videos""#));
+    }
 }

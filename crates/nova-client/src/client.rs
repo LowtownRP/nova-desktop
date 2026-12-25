@@ -884,6 +884,8 @@ mod tests {
                     allow_paid_override: None,
                     context_files: Vec::new(),
                     images: Vec::new(),
+                    videos: Vec::new(),
+                    video_meta: None,
                 },
                 None,
                 |_| {},
@@ -910,6 +912,8 @@ mod tests {
                 context_files: Vec::new(),
                 dev_history: Vec::new(),
                 images: Vec::new(),
+                videos: Vec::new(),
+                video_meta: None,
             })
             .await
             .unwrap();
