@@ -3,22 +3,28 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v1.0.2</title>
+<title>Nova Desktop v1.1.0</title>
 <style>
   /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
-    --chrome:#0d0e11;--canvas:#050608;--elev:#14161b;--elev2:#1a1d24;--hover:#1f232c;
-    --border:#1f222a;--border2:#2b2f3a;--text:#eceef2;--sec:#a1a7b3;--muted:#6c7280;
-    --accent:#60a5fa;--ok:#34d399;--warn:#f59e0b;--err:#ef4444;
+    color-scheme:dark;
+    --chrome:#090b10;--canvas:#06080c;--elev:#10141d;--elev2:#161b26;--hover:#1d2433;
+    --border:rgba(255,255,255,.068);--border2:rgba(255,255,255,.118);--text:#eef1f6;--sec:#a3adc0;--muted:#6e788c;
+    --accent:#60a5fa;--accent-hi:#818cf8;--ok:#34d399;--warn:#fbbf24;--err:#f87171;
     --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
     --sans:system-ui,-apple-system,"Segoe UI",sans-serif;
   }
-  *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#2c3240 transparent}
-  ::-webkit-scrollbar{width:6px;height:6px}
+  *{box-sizing:border-box}
+  @supports not selector(::-webkit-scrollbar){
+    *{scrollbar-width:thin;scrollbar-color:#262d3d transparent}
+  }
+  ::-webkit-scrollbar{width:5px;height:5px}
   ::-webkit-scrollbar-track{background:transparent}
-  ::-webkit-scrollbar-thumb{background:#262b36;border-radius:99px}
-  ::-webkit-scrollbar-thumb:hover{background:#3a4152}
+  ::-webkit-scrollbar-thumb{background:rgba(148,163,184,.24);border-radius:99px}
+  ::-webkit-scrollbar-thumb:hover{background:rgba(148,163,184,.42)}
+  ::-webkit-scrollbar-button{display:none;width:0;height:0}
   ::-webkit-scrollbar-corner{background:transparent}
+  option{background:#111520;color:var(--text)}
   body{margin:0;font-family:var(--sans);background:var(--chrome);color:var(--text);height:100vh;display:flex;flex-direction:column;overflow:hidden;font-size:13px}
   button,input,select,textarea{font-family:inherit;color:var(--text);background:var(--elev);border:1px solid var(--border2);border-radius:8px;font-size:12.5px}
   button{cursor:pointer;padding:5px 10px;font-weight:500;display:inline-flex;align-items:center;gap:5px}
@@ -104,14 +110,28 @@
   .chat-prose pre.code-blk{background:var(--elev);border:1px solid var(--border2);border-radius:10px;padding:10px 12px;margin:8px 0;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.48}
   .typing-hint{color:var(--muted);font-style:italic}
 
-  /* Antigravity-style collapsible live Dev activity strip (0 CSS animation, pure 1s JS timer) */
-  .activity-strip{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;cursor:pointer;user-select:none;color:var(--sec);font-size:12.5px;background:transparent;border:1px solid transparent;margin:2px 0 6px;max-width:100%}
-  .activity-strip:hover{background:var(--elev);border-color:var(--border2)}
-  .act-verb{color:var(--text);font-weight:500;flex-shrink:0}
-  .act-detail{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-  .act-timer{color:var(--muted);font-family:var(--mono);font-size:11.5px;flex-shrink:0}
+  /* Antigravity-style collapsible live Dev activity pill-card (0 CSS animation, pure 1s JS timer) */
+  .activity-strip{display:inline-flex;align-items:center;gap:8px;padding:7px 11px;border-radius:10px;cursor:pointer;user-select:none;color:var(--sec);font-size:12.5px;background:var(--elev);border:1px solid var(--border2);border-left:2px solid var(--accent);margin:2px 0 8px;max-width:100%;transition:border-color .12s,background .12s}
+  .activity-strip.done{border-left-color:var(--ok)}
+  .activity-strip.err{border-left-color:var(--err)}
+  .activity-strip:hover{background:var(--elev2);border-color:rgba(96,165,250,.36)}
+  .act-dot{width:7px;height:7px;border-radius:99px;background:var(--accent);flex-shrink:0}
+  .activity-strip.done .act-dot{background:var(--ok)}
+  .activity-strip.err .act-dot{background:var(--err)}
+  .act-verb{color:var(--text);font-weight:600;flex-shrink:0}
+  .act-detail{color:var(--sec);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+  .act-timer{color:var(--muted);font-family:var(--mono);font-size:11px;background:var(--canvas);border:1px solid var(--border);border-radius:6px;padding:1px 6px;flex-shrink:0}
   .act-chev{color:var(--muted);font-size:13px;flex-shrink:0}
-  .act-log-box{background:var(--elev);border:1px solid var(--border);border-radius:10px;padding:9px 11px;margin:2px 0 10px;max-height:240px;overflow:auto;font-family:var(--mono);font-size:11.5px;color:var(--sec);line-height:1.45}
+  .act-log-box{background:var(--elev);border:1px solid var(--border2);border-radius:10px;padding:10px 12px;margin:0 0 10px;max-height:260px;overflow:auto;font-family:var(--mono);font-size:11.5px;color:var(--sec);line-height:1.48}
+  .domain-bar{display:flex;flex-wrap:wrap;gap:5px;padding-bottom:4px;border-bottom:1px solid var(--border)}
+  .domain-chip{background:rgba(255,255,255,.025);border:1px solid var(--border);border-radius:99px;padding:3px 9px;font-size:11px;color:var(--sec);font-weight:500;transition:background .12s,border-color .12s,color .12s}
+  .domain-chip:hover{background:var(--elev2);border-color:rgba(96,165,250,.4);color:var(--text)}
+  .kpi-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:10px}
+  .kpi-tile{background:var(--elev);border:1px solid var(--border2);border-radius:10px;padding:9px 11px;display:flex;flex-direction:column;gap:2px}
+  .kpi-lbl{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+  .kpi-val{font-size:15px;font-weight:700;font-family:var(--mono);color:var(--text)}
+  .diff-hdr-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap}
+  .diff-stats{display:inline-flex;gap:5px;font-family:var(--mono);font-size:11px;font-weight:600}
 
   /* Multi-agent orchestrator pipeline pills & Web search sources */
   .orch-bar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0 0 8px}
@@ -126,7 +146,7 @@
   /* Floating Composer card */
   .composer-outer{padding:6px 20px 14px;flex-shrink:0;position:relative}
   .composer-card{max-width:820px;margin:0 auto;background:var(--elev);border:1px solid var(--border2);border-radius:14px;padding:10px 12px 8px;display:flex;flex-direction:column;gap:7px;position:relative}
-  .composer-card:focus-within{border-color:#3b4254}
+  .composer-card:focus-within{border-color:rgba(96,165,250,.48);box-shadow:0 0 0 1px rgba(96,165,250,.18)}
   .composer-card.drag-over{border-color:var(--accent);background:#121824}
   .chips-bar{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
   .chip{display:inline-flex;align-items:center;gap:5px;background:var(--elev2);border:1px solid var(--border2);border-radius:99px;padding:2px 8px;font-size:11px;font-family:var(--mono);color:var(--sec)}
@@ -179,15 +199,16 @@
   .split-handle:hover::after,.split-handle.dragging::after{background:#3b82f6}
   .inspector{width:430px;min-width:320px;max-width:74vw;min-height:0;background:var(--canvas);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;overflow:hidden;flex-shrink:0;contain:layout style}
   .inspector.preview-fullscreen{position:fixed;inset:46px 10px 28px 10px;width:auto!important;max-width:none;z-index:55;border-color:#355078;box-shadow:0 12px 44px rgba(0,0,0,.78)}
-  .welcome-screen{max-width:740px;margin:28px auto 12px;padding:10px 6px;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center}
-  .welcome-title{font-size:22px;font-weight:700;letter-spacing:.2px;color:var(--text);display:flex;align-items:center;gap:8px}
-  .welcome-sub{font-size:13px;color:var(--sec);max-width:540px;line-height:1.5}
+  .welcome-screen{max-width:780px;margin:22px auto 12px;padding:10px 8px;display:flex;flex-direction:column;align-items:center;gap:13px;text-align:center}
+  .welcome-title{font-size:23px;font-weight:700;letter-spacing:-.01em;color:var(--text);display:flex;align-items:center;gap:9px}
+  .welcome-sub{font-size:13px;color:var(--sec);max-width:590px;line-height:1.55}
   .welcome-badges{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
-  .welcome-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:100%;margin-top:4px}
-  .welcome-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:12px 14px;border-radius:11px;background:var(--elev);border:1px solid var(--border2);color:var(--text);cursor:pointer}
-  .welcome-card:hover{background:var(--hover);border-color:#3b4860}
+  .welcome-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;width:100%;margin-top:4px}
+  .welcome-card{display:flex;flex-direction:column;align-items:flex-start;gap:5px;text-align:left;padding:12px 14px;border-radius:12px;background:var(--elev);border:1px solid var(--border2);color:var(--text);cursor:pointer;transition:border-color .12s,background .12s}
+  .welcome-card:hover{background:var(--hover);border-color:rgba(96,165,250,.42)}
+  .welcome-card-top{display:flex;align-items:center;justify-content:space-between;width:100%;gap:8px}
   .welcome-card-t{font-size:12.5px;font-weight:600;color:var(--text)}
-  .welcome-card-d{font-size:11.5px;color:var(--muted);line-height:1.4}
+  .welcome-card-d{font-size:11.5px;color:var(--muted);line-height:1.42}
   .tabs{display:flex;gap:2px;padding:6px 8px;background:var(--chrome);border-bottom:1px solid var(--border);flex-wrap:wrap}
   .tab{font-size:11.5px;padding:4px 8px;background:transparent;border:1px solid transparent;border-radius:6px;color:var(--muted)}
   .tab.active{background:var(--elev2);border-color:var(--border2);color:var(--text)}
@@ -222,7 +243,7 @@
 <!-- Modals -->
 <div id="setup-modal" class="modal hidden">
   <div class="modal-box" style="width:450px">
-    <div id="setup-brand" class="brand"><span class="brand-spark">✦</span> Nova Desktop v1.0.2 — Connexion VPS</div>
+    <div id="setup-brand" class="brand"><span class="brand-spark">✦</span> Nova Desktop v1.1.0 — Connexion VPS</div>
     <div style="font-size:12px;color:var(--muted)">Profil &amp; token chiffrés dans Windows Credential Manager (aucun secret en clair).</div>
     <select id="cfg-mode">
       <option value="ssh_tunnel">Tunnel SSH intégré (compte restreint nova-tunnel)</option>
@@ -352,7 +373,7 @@
 <!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v1.0.2</span>
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v1.1.0</span>
 
   <div class="mode-switch" role="tablist" aria-label="Mode Nova">
     <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
@@ -457,7 +478,7 @@
               <span class="model-row-r"><span class="tag free">auto</span><span id="auto-check">✓</span></span>
             </div>
             <div class="pop-sep"></div>
-            <div id="model-pop-list" style="max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:1px"></div>
+            <div id="model-pop-list" style="max-height:340px;overflow:auto;display:flex;flex-direction:column;gap:1px"></div>
             <div class="pop-sep"></div>
             <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 6px">
               <span style="font-size:11.5px;color:var(--sec)">Politique routage</span>
@@ -497,6 +518,14 @@
           </div>
         </div>
 
+        <div id="domain-quick-bar" class="domain-bar dev-only" aria-label="Raccourcis de domaine Nova v3">
+          <button type="button" class="domain-chip" data-quick="Crée une application web AAA multi-fichiers ES Modules (design soigné, thème sombre/clair, interactivité complète et Preview) : ">🌐 Web AAA</button>
+          <button type="button" class="domain-chip" data-quick="Crée un jeu 3D / WebAssembly fluide (60 FPS, physique propre, contrôles clavier/souris et Preview) : ">🎮 3D / WASM</button>
+          <button type="button" class="domain-chip" data-quick="Fais un audit de sécurité complet (OWASP, en-têtes HTTP/TLS via net_inspect, score A+..F) et produis un rapport détaillé + correctifs pour : ">🔒 Audit Sécu</button>
+          <button type="button" class="domain-chip" data-quick="Diagnostique le réseau (DNS, TTFB, redirections, sécurité HTTP via net_inspect) et optimise l'architecture serveur pour : ">📡 Réseau</button>
+          <button type="button" class="domain-chip" data-quick="Profile, mesure (benchmark avant/après) et optimise les performances, la complexité algorithmique et la mémoire de : ">⚡ Perf</button>
+          <button type="button" class="domain-chip" data-quick="Conçois / audite la configuration DevOps Linux (Docker Compose, Nginx, systemd, UFW, sauvegardes) pour : ">🐧 VPS / DevOps</button>
+        </div>
         <div id="ctx-chips-bar" class="chips-bar hidden"></div>
 
         <textarea id="prompt-in" class="composer-ta" placeholder="Demande à Nova Lead (Auto 0€ → ZDR)… Entrée pour envoyer, Maj+Entrée pour nouvelle ligne"></textarea>
@@ -687,11 +716,12 @@ function createMissionActivityBlock(){
   const bubble = el('div', 'msg-bubble');
 
   const strip = el('div', 'activity-strip');
+  const dotSpan = el('span', 'act-dot');
   const verbSpan = el('span', 'act-verb', 'Démarrage');
-  const detailSpan = el('span', 'act-detail', 'Nova Lead analyse la demande…');
+  const detailSpan = el('span', 'act-detail', 'Nova v3 analyse le domaine et le projet…');
   const timerSpan = el('span', 'act-timer', '0s');
   const chevSpan = el('span', 'act-chev', '›');
-  strip.append(verbSpan, detailSpan, timerSpan, chevSpan);
+  strip.append(dotSpan, verbSpan, detailSpan, timerSpan, chevSpan);
 
   const orchBar = el('div', 'orch-bar hidden');
   const logBox = el('div', 'act-log-box hidden');
@@ -732,6 +762,8 @@ function createMissionActivityBlock(){
       timerSpan.textContent = formatDuration((Date.now() - startedAt) / 1000);
       if(finalVerb) verbSpan.textContent = finalVerb;
       if(finalDetail) detailSpan.textContent = finalDetail;
+      const isErr = /erreur|fail|annul/i.test(String(finalVerb || ''));
+      strip.classList.add(isErr ? 'err' : 'done');
     }
   };
 }
@@ -873,32 +905,36 @@ function syncWelcomeScreen(){
   w.replaceChildren();
   const isChat = appMode === 'chat';
   const title = el('div', 'welcome-title');
-  title.append(el('span', 'brand-spark', '✦'), document.createTextNode(isChat ? 'Nova Chat' : 'Nova Lead · Studio Autonome'));
+  title.append(el('span', 'brand-spark', '✦'), document.createTextNode(isChat ? 'Nova Chat' : 'Nova v3 · Studio Universel'));
   const sub = el('div', 'welcome-sub', isChat
     ? 'Discussion rapide 0 €, rédaction de prompts, recherche web gratuite intégrée et analyse d’images.'
-    : 'Orchestration multi-agents sur le projet « ' + curProj() + ' » : code multi-fichiers ES Modules, vérifications visuelles/VM, audit sécurité et Preview sandboxée.');
+    : 'Agent autonome polyglotte sur « ' + curProj() + ' » : Web AAA, Jeux 3D/WASM, Audit Sécurité & Réseau (net_inspect), Optimisation Perf, DevOps VPS Linux & Preview universelle.');
   const badges = el('div', 'welcome-badges');
   badges.append(
     el('span', 'tag free', ecoMode ? 'Mode Éco · 0 € strict' : 'Auto · 0 € → ZDR'),
-    el('span', 'tag local', isChat ? 'Lecture seule · Web gratuit' : 'Prompt Caching actif · Rollback Git'),
-    el('span', 'tag active', 'Échap : fermer modales/plein écran')
+    el('span', 'tag local', isChat ? 'Lecture seule · Web gratuit' : 'Prompt Cache -90% · Sandbox 5 vCPU'),
+    el('span', 'tag active', 'Preview & Rollback Git · Échap')
   );
   const starters = isChat ? [
-    {t:'🌐 Recherche web & synthèse', d:'Résume l’actualité ou compare des solutions techniques à jour', p:'Fais une recherche web et compare les meilleures approches pour : '},
-    {t:'🧠 Architecture & planification', d:'Structurer un projet propre avant de passer en mode Dev', p:'Aide-moi à concevoir une architecture claire et modulaire pour : '},
-    {t:'✍️ Rédiger un prompt précis', d:'Transformer une idée rapide en cahier des charges impeccable', p:'Transforme cette idée en prompt ultra-précis pour Nova Dev : '},
-    {t:'🔍 Expliquer un concept', d:'Explication claire, concise et illustrée d’un mécanisme technique', p:'Explique-moi clairement et avec un exemple concret comment fonctionne : '}
+    {t:'🌐 Recherche web & synthèse', b:'Web', d:'Résume l’actualité ou compare des solutions techniques à jour', p:'Fais une recherche web et compare les meilleures approches pour : '},
+    {t:'🧠 Architecture & planification', b:'Archi', d:'Structurer un projet propre avant de passer en mode Dev', p:'Aide-moi à concevoir une architecture claire et modulaire pour : '},
+    {t:'✍️ Rédiger un prompt précis', b:'Prompt', d:'Transformer une idée rapide en cahier des charges impeccable', p:'Transforme cette idée en prompt ultra-précis pour Nova Dev : '},
+    {t:'🔍 Expliquer un concept', b:'Guide', d:'Explication claire, concise et illustrée d’un mécanisme technique', p:'Explique-moi clairement et avec un exemple concret comment fonctionne : '}
   ] : [
-    {t:'🎮 Créer un jeu / app multi-fichiers', d:'Génération ES Modules complète, rendu soigné 1er coup + Preview', p:'Crée une application web interactive complète en ES Modules natifs (index.html, css/style.css, js/) avec un rendu visuel exceptionnel, HUD propre haut/bas et zéro dépendance externe : '},
-    {t:'✨ Sublimer le design & la fluidité', d:'Améliorer l’esthétique, l’éclairage, le HUD et la réactivité', p:'Améliore fortement le rendu visuel, les couleurs, les animations et l’ergonomie du projet actuel sans casser la logique existante.'},
-    {t:'🛡 Auditer & corriger les bugs', d:'Analyse approfondie du code, sécurité et correctifs ciblés', p:'Audite complètement le projet actuel, liste tous les bugs fonctionnels ou visuels prouvés et corrige-les proprement.'},
-    {t:'🗺 Cartographier l’architecture', d:'Explorer rapidement les modules et dépendances du projet', p:'Explique l’architecture actuelle de ce projet et propose les 3 optimisations les plus utiles.'}
+    {t:'🌐 Site Web & SaaS AAA', b:'Web', d:'Landing page, dashboard interactif ou app ES Modules + Preview live', p:'Crée une application web interactive complète en ES Modules natifs (index.html, css/style.css, js/) avec un design studio haut de gamme, thème sombre/clair et zéro dépendance externe : '},
+    {t:'🎮 Jeu 2D/3D & Rust WASM', b:'3D/WASM', d:'Three.js WebGL, Canvas 2D ou moteur Rust compilé en WebAssembly', p:'Crée un jeu 3D / WebAssembly fluide à 60 FPS avec physique propre, HUD ergonomique haut/bas et contrôles complets : '},
+    {t:'🔒 Audit Sécurité & Réseau', b:'Sécu', d:'Inspection DNS/HTTPS/en-têtes en direct (net_inspect), jauge A+..F et fixes', p:'Fais un audit de sécurité et réseau complet (DNS, TTFB, en-têtes HTTP/TLS, OWASP) avec rapport Markdown et correctifs pour : '},
+    {t:'⚡ Optimisation & Profiling', b:'Perf', d:'Benchmarks avant/après (timeit/cargo), réduction O(n²) → O(n) et mémoire', p:'Profile, mesure avec un benchmark réel et optimise les performances et la mémoire de ce projet : '},
+    {t:'🐧 DevOps & VPS Linux', b:'DevOps', d:'Docker Compose, Nginx, systemd, pare-feu UFW ou intervention SSH', p:'Conçois, durcis et vérifie la configuration serveur Linux (Docker/Nginx/UFW/backups) pour : '},
+    {t:'🧩 API, CLI & Polyglotte', b:'Polyglotte', d:'Python, Rust, TypeScript, Go, PHP ou C++ avec tests auto & Preview', p:'Développe un outil ou service propre avec tests automatisés (pytest / cargo test / bun) et rapport visuel pour : '}
   ];
   const grid = el('div', 'welcome-grid');
   for(const s of starters){
     const btn = el('button', 'welcome-card');
     btn.type = 'button';
-    btn.append(el('span', 'welcome-card-t', s.t), el('span', 'welcome-card-d', s.d));
+    const top = el('div', 'welcome-card-top');
+    top.append(el('span', 'welcome-card-t', s.t), el('span', 'tag local', s.b || 'Nova'));
+    btn.append(top, el('span', 'welcome-card-d', s.d));
     btn.addEventListener('click', () => {
       const inp = byId('prompt-in');
       inp.value = s.p;
@@ -1126,8 +1162,12 @@ function renderModelPopover(){
       list.appendChild(row);
     }
   }
+  const flagshipIds = new Set(['nova-architect', 'gpt-6-pro', 'gemini-4', 'smart-cloud']);
+  const fastPaid = paidItems.filter(m => !flagshipIds.has(m.id));
+  const flagshipPaid = paidItems.filter(m => flagshipIds.has(m.id));
   addSection('Gratuits · 0 € (Éco)', freeItems);
-  addSection('Jokers Payants (manuels)', paidItems);
+  addSection('Codage & Universel ZDR (cache -90%)', fastPaid);
+  addSection('Architectes Haut de Gamme ZDR', flagshipPaid);
 }
 
 // Sandboxed Web Preview
@@ -1388,6 +1428,7 @@ async function loadProjects(){
     sel.appendChild(opt);
   }
   if(prev && list.some(p => p.name === prev)) sel.value = prev;
+  syncWelcomeScreen();
 }
 async function onProjectChanged(){
   try{ localStorage.setItem('nova_last_project', curProj()); }catch(_){}
@@ -1647,7 +1688,20 @@ async function loadActivity(){
   termBox.replaceChildren();
   for(const e of evs.filter(x => x.kind === 'diff').slice(-MAX_ACTIVITY_CARDS)){
     const c = el('div', 'card');
-    c.append(el('div', 'side-row-meta', e.summary), renderBoundedBlock(e.detail || '', true));
+    let addN = 0, delN = 0;
+    for(const ln of String(e.detail || '').split('\n')){
+      if(ln.startsWith('+') && !ln.startsWith('+++')) addN++;
+      else if(ln.startsWith('-') && !ln.startsWith('---')) delN++;
+    }
+    const hdr = el('div', 'diff-hdr-row');
+    hdr.appendChild(el('div', 'side-row-meta', e.summary));
+    if(addN || delN){
+      const st = el('span', 'diff-stats');
+      if(addN) st.appendChild(el('span', 'diff-add', '+' + addN));
+      if(delN) st.appendChild(el('span', 'diff-del', '-' + delN));
+      hdr.appendChild(st);
+    }
+    c.append(hdr, renderBoundedBlock(e.detail || '', true));
     diffsBox.appendChild(c);
   }
   if(!diffsBox.childElementCount) diffsBox.appendChild(el('div','side-row-meta','Aucune modification récente pour ce projet.'));
@@ -1732,7 +1786,20 @@ async function loadObsAndCosts(){
 
   const box = document.getElementById('tab-costs');
   box.replaceChildren();
-  box.appendChild(el('div', 'card', 'Total : ' + (t.calls_count || 0) + ' appels | ' + (t.tokens_in || 0) + ' in / ' + (t.tokens_out || 0) + ' out | $' + Number(t.estimated_cost_usd || 0).toFixed(5)));
+  const kpi = el('div', 'kpi-grid');
+  const freePct = Math.round((freeSum / totCalls) * 100);
+  const kpis = [
+    ['Appels LLM', String(t.calls_count || 0)],
+    ['Part Gratuite 0€', freePct + '%'],
+    ['Tokens In / Out', Math.round((t.tokens_in || 0)/1000) + 'k / ' + Math.round((t.tokens_out || 0)/1000) + 'k'],
+    ['Coût Estimé', '$' + Number(t.estimated_cost_usd || 0).toFixed(4)],
+  ];
+  for(const [lbl, val] of kpis){
+    const tile = el('div', 'kpi-tile');
+    tile.append(el('span', 'kpi-lbl', lbl), el('span', 'kpi-val', val));
+    kpi.appendChild(tile);
+  }
+  box.appendChild(kpi);
   for(const p of projs){
     const c = el('div', 'card');
     c.append(el('div', 'brand', p.project_id + ' — $' + Number(p.estimated_cost_usd || 0).toFixed(5)), el('pre', '', 'Gratuits: ' + p.free_calls + ' | Payants: ' + p.paid_calls + '\nMissions: ' + p.missions_count + ' | Chats: ' + p.chat_count + '\nTokens: ' + p.tokens_in + ' in / ' + p.tokens_out + ' out'));
@@ -2811,6 +2878,17 @@ function receiveMission(payload){
       Promise.all([loadMissions(), loadActivity(), loadTree(), loadObsAndCosts()]).catch(() => {});
     }
 }
+document.querySelectorAll('#domain-quick-bar .domain-chip').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const inp = byId('prompt-in');
+    if(!inp) return;
+    const tpl = btn.getAttribute('data-quick') || '';
+    inp.value = inp.value.trim() ? (tpl + inp.value) : tpl;
+    inp.focus();
+    inp.setSelectionRange(inp.value.length, inp.value.length);
+    updateContextChips();
+  });
+});
 if(invoke){
   invoke('get_app_version').then(v => {
     if(v){
