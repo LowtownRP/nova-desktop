@@ -246,6 +246,14 @@ pub struct MissionEvent {
     pub html_files: Vec<String>,
     #[serde(default)]
     pub preview_bytes: Option<usize>,
+    #[serde(default)]
+    pub plan_steps: Option<Value>,
+    #[serde(default)]
+    pub plan_focus: Option<String>,
+    #[serde(default)]
+    pub qa_screenshot: Option<Value>,
+    #[serde(default)]
+    pub auto_open_browser: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

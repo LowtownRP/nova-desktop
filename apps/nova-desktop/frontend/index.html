@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v1.2.0</title>
+<title>Nova Desktop v1.3.0</title>
 <style>
   /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
@@ -219,6 +219,35 @@
   .preview-sec-note{font-size:10.5px;font-family:var(--mono);color:var(--ok);background:#052e22;border:1px solid #065f46;border-radius:6px;padding:3px 7px}
   .preview-stage{flex:1;min-height:0;background:#111318;border:1px solid var(--border2);border-radius:8px;display:flex;justify-content:center;overflow:auto;padding:6px}
   .preview-frame{width:100%;height:100%;border:none;border-radius:6px;background:#fff}
+  
+  /* Antigravity-style Live Task Checklist Card */
+  .plan-card{background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.09);border-radius:12px;padding:11px 14px;margin:4px 0 6px;display:flex;flex-direction:column;gap:7px}
+  .plan-step{display:flex;align-items:center;gap:10px;font-size:12.5px;line-height:1.35;color:var(--muted)}
+  .plan-step.in_progress{color:#f3f5fa;font-weight:500}
+  .plan-step.done{color:#cbd5e1}
+  .plan-step.failed{color:var(--err)}
+  .plan-ic{width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;font-size:12px}
+  .plan-dots{display:grid;grid-template-columns:repeat(2,3.5px);gap:2.5px;width:10px;height:10px}
+  .plan-dots i{display:block;width:3.5px;height:3.5px;border-radius:50%;background:#93c5fd;animation:pdot 1.2s ease-in-out infinite}
+  .plan-dots i:nth-child(2){animation-delay:.18s} .plan-dots i:nth-child(3){animation-delay:.36s} .plan-dots i:nth-child(4){animation-delay:.54s}
+  @keyframes pdot{0%,100%{opacity:.28;transform:scale(.82)}50%{opacity:1;transform:scale(1.15)}}
+  .plan-circle{width:11px;height:11px;border-radius:50%;border:1.5px solid rgba(255,255,255,.26);display:inline-block}
+  .plan-check{color:#34d399;font-weight:700;font-size:13px}
+  .plan-fail{color:#fb7185;font-weight:700;font-size:12px}
+  /* Chromium QA Proof Card */
+  .qa-card{display:flex;align-items:center;gap:10px;background:rgba(16,185,129,.06);border:1px solid rgba(16,185,129,.28);border-radius:10px;padding:7px 10px;margin:4px 0}
+  .qa-card.fail{background:rgba(244,63,94,.07);border-color:rgba(244,63,94,.32)}
+  .qa-thumb{width:76px;height:48px;object-fit:cover;border-radius:6px;border:1px solid rgba(255,255,255,.14);cursor:pointer;flex-shrink:0}
+  .qa-meta{display:flex;flex-direction:column;gap:2px;font-size:11.5px;min-width:0;flex:1}
+  .qa-meta strong{color:#e2e8f0;font-size:12px}
+  .qa-meta span{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* Built-in Nova Browser URL bar */
+  .browser-nav{display:flex;align-items:center;gap:4px;background:var(--elev);border:1px solid var(--border2);border-radius:8px;padding:3px 5px}
+  .browser-nav button{padding:3px 7px;font-size:12px;border-radius:6px}
+  .browser-url{flex:1;min-width:120px;background:transparent;border:none;color:var(--text);font-family:var(--mono);font-size:11.5px;padding:4px 6px;outline:none}
+  .qa-overlay{position:absolute;inset:8px;background:rgba(9,11,16,.96);border:1px solid var(--border2);border-radius:8px;z-index:12;display:flex;flex-direction:column;padding:10px;gap:8px;overflow:auto}
+  .qa-overlay img{max-width:100%;border-radius:6px;border:1px solid var(--border2)}
+
   .preview-frame.mobile{width:375px;max-width:100%;border:1px solid #353b4a}
   .card{border:1px solid var(--border);background:var(--elev);border-radius:8px;padding:8px 10px;margin-bottom:8px;contain:content}
   .diff-add{color:var(--ok)} .diff-del{color:var(--err)} .diff-hdr{color:var(--accent);font-weight:700}
@@ -243,7 +272,7 @@
 <!-- Modals -->
 <div id="setup-modal" class="modal hidden">
   <div class="modal-box" style="width:450px">
-    <div id="setup-brand" class="brand"><span class="brand-spark">✦</span> Nova Desktop v1.2.0 — Connexion VPS</div>
+    <div id="setup-brand" class="brand"><span class="brand-spark">✦</span> Nova Desktop v1.3.0 — Connexion VPS</div>
     <div style="font-size:12px;color:var(--muted)">Profil &amp; token chiffrés dans Windows Credential Manager (aucun secret en clair).</div>
     <select id="cfg-mode">
       <option value="ssh_tunnel">Tunnel SSH intégré (compte restreint nova-tunnel)</option>
@@ -373,7 +402,7 @@
 <!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v1.2.0</span>
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v1.3.0</span>
 
   <div class="mode-switch" role="tablist" aria-label="Mode Nova">
     <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
@@ -557,7 +586,7 @@
   <div id="split-handle" class="split-handle dev-only" title="Glisser pour redimensionner (double-clic : réinitialiser)"></div>
   <section id="inspector" class="inspector dev-only">
     <div class="tabs">
-      <button id="tab-btn-preview" class="tab" data-tab="preview">Preview <span id="preview-dot" class="dot ok hidden"></span></button>
+      <button id="tab-btn-preview" class="tab" data-tab="preview">🌐 Navigateur <span id="preview-dot" class="dot ok hidden"></span></button>
       <button class="tab active" data-tab="diffs">Diffs</button>
       <button class="tab" data-tab="term">Terminal</button>
       <button class="tab" data-tab="files">Fichiers</button>
@@ -565,23 +594,39 @@
       <button class="tab" data-tab="costs">Coûts</button>
     </div>
 
-    <!-- Sandboxed Web Preview Tab (srcdoc + sandbox="allow-scripts" WITHOUT allow-same-origin + strict CSP) -->
+    <!-- Built-in Nova Browser Studio (local HTTP origin + WebView2 native window + Chromium QA) -->
     <div id="tab-preview" class="preview-pane hidden">
+      <div class="browser-nav">
+        <button id="btn-nav-back" title="Précédent">←</button>
+        <button id="btn-nav-fwd" title="Suivant">→</button>
+        <button id="btn-prev-refresh" title="Actualiser">↻</button>
+        <input id="browser-url-in" class="browser-url" placeholder="nova://preview/index.html · https://google.com · ou recherche..." />
+        <button id="btn-nav-go" title="Ouvrir cette URL dans le Navigateur Nova">Aller</button>
+      </div>
       <div class="preview-bar">
         <select id="preview-entry-select" title="Fichier HTML"></select>
         <button id="btn-prev-pc" class="active-pill" title="Largeur PC">🖥 PC</button>
         <button id="btn-prev-mob" title="Largeur Mobile 375 px">📱 375px</button>
-        <button id="btn-prev-refresh" title="Actualiser">↻</button>
-        <button id="btn-prev-fullscreen" title="Agrandir / Réduire la Preview (Échap pour quitter)">⛶ Agrandir</button>
-        <button id="btn-prev-browser" title="Ouvrir dans le navigateur (fichier local temporaire)">↗ Navigateur</button>
+        <button id="btn-prev-novawin" class="primary" title="Ouvrir dans la fenêtre Navigateur native intégrée de Nova (WebView2, zéro blocage Google/WASM)">🌐 Fenêtre Nova</button>
+        <button id="btn-prev-qa" class="hidden" title="Voir la capture de vérification Chromium de Nova">📸 QA</button>
+        <button id="btn-prev-fullscreen" title="Agrandir / Réduire (Échap)">⛶</button>
+        <button id="btn-prev-browser" title="Ouvrir dans ton navigateur système externe">↗</button>
       </div>
-      <div id="preview-sec-note" class="preview-sec-note">🔒 Sandbox · origine opaque (sans allow-same-origin) · CSP stricte</div>
+      <div id="preview-sec-note" class="preview-sec-note">🌐 Navigateur Intégré Nova · serveur HTTP local prêt (WebGL2 / WASM / Console JS)</div>
       <div id="preview-error" class="banner hidden" role="status" style="color:var(--warn)">
         <span id="preview-detail" style="flex:1;overflow-wrap:anywhere"></span>
-        <button id="preview-fix" title="Préparer une demande sans l’envoyer">Joindre à Dev</button>
+        <button id="preview-fix" title="Envoyer cette erreur à Nova pour correction">🔧 Corriger</button>
       </div>
-      <div class="preview-stage">
-        <iframe id="preview-frame" class="preview-frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Nova Sandboxed Preview"></iframe>
+      <div class="preview-stage" style="position:relative">
+        <iframe id="preview-frame" class="preview-frame" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-pointer-lock allow-popups" referrerpolicy="no-referrer" title="Nova Integrated Browser"></iframe>
+        <div id="qa-shot-overlay" class="qa-overlay hidden">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <strong id="qa-shot-title">📸 Vérification Chromium de Nova</strong>
+            <button id="btn-close-qa-shot">✕ Fermer</button>
+          </div>
+          <div id="qa-shot-desc" style="font-size:12px;color:var(--muted)"></div>
+          <img id="qa-shot-img" alt="Capture Chromium Auto-QA Nova" />
+        </div>
       </div>
     </div>
 
@@ -712,6 +757,64 @@ function formatDuration(sec){
   return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
 }
 
+let lastLocalPreviewUrl = '';
+let lastQaPayload = null;
+const browserHistory = [];
+let browserHistIdx = -1;
+
+function renderPlanCard(card, steps){
+  card.replaceChildren();
+  if(!Array.isArray(steps) || !steps.length){ card.classList.add('hidden'); return; }
+  card.classList.remove('hidden');
+  for(const s of steps){
+    const st = s.status || 'pending';
+    const row = el('div', 'plan-step ' + st);
+    const ic = el('span', 'plan-ic');
+    if(st === 'in_progress'){
+      const g = el('span', 'plan-dots');
+      g.append(el('i'), el('i'), el('i'), el('i'));
+      ic.appendChild(g);
+    } else if(st === 'done'){
+      ic.appendChild(el('span', 'plan-check', '✓'));
+    } else if(st === 'failed'){
+      ic.appendChild(el('span', 'plan-fail', '✕'));
+    } else {
+      ic.appendChild(el('span', 'plan-circle'));
+    }
+    row.append(ic, el('span', '', s.title || ''));
+    card.appendChild(row);
+  }
+}
+
+function showQaOverlay(qa){
+  if(!qa || !qa.screenshot_b64) return;
+  byId('qa-shot-title').textContent = '📸 Auto-QA Chromium (' + (qa.engine || 'chromium') + ')' + (qa.visual_score != null ? (' · ' + qa.visual_score + '/10') : '');
+  byId('qa-shot-desc').textContent = (qa.summary_line || '') + (qa.visual_summary ? (' — ' + qa.visual_summary) : '');
+  byId('qa-shot-img').src = qa.screenshot_b64;
+  byId('qa-shot-overlay').classList.remove('hidden');
+}
+
+function renderQaCard(card, qa){
+  card.replaceChildren();
+  if(!qa || !qa.summary_line){ card.classList.add('hidden'); return; }
+  lastQaPayload = qa;
+  byId('btn-prev-qa')?.classList.toggle('hidden', !qa.screenshot_b64);
+  card.classList.remove('hidden');
+  card.classList.toggle('fail', !qa.ok);
+  if(qa.screenshot_b64){
+    const img = document.createElement('img');
+    img.className = 'qa-thumb';
+    img.src = qa.screenshot_b64;
+    img.title = 'Cliquer pour agrandir la capture Chromium de Nova';
+    img.addEventListener('click', () => { switchTab('preview'); showQaOverlay(qa); });
+    card.appendChild(img);
+  }
+  const meta = el('div', 'qa-meta');
+  const badge = (qa.ok ? '✅ Auto-QA Chromium PASS' : '⚠ Auto-QA Chromium : défaut détecté') + (qa.visual_score != null ? (' · ' + qa.visual_score + '/10') : '');
+  meta.append(el('strong', '', badge), el('span', '', qa.summary_line));
+  card.appendChild(meta);
+}
+
 function createMissionActivityBlock(){
   // Exact Antigravity-style collapsible live activity line: "Création de index.html   Nova Coder   4s ›"
   const row = el('div', 'msg-row assistant');
@@ -725,6 +828,8 @@ function createMissionActivityBlock(){
   const chevSpan = el('span', 'act-chev', '›');
   strip.append(dotSpan, verbSpan, detailSpan, timerSpan, chevSpan);
 
+  const planCard = el('div', 'plan-card hidden');
+  const qaCard = el('div', 'qa-card hidden');
   const orchBar = el('div', 'orch-bar hidden');
   const logBox = el('div', 'act-log-box hidden');
   const logPre = el('pre', '', '');
@@ -743,7 +848,7 @@ function createMissionActivityBlock(){
     chevSpan.textContent = expanded ? '⌄' : '›';
   });
 
-  bubble.append(strip, orchBar, logBox, summaryWrap, acts);
+  bubble.append(planCard, strip, qaCard, orchBar, logBox, summaryWrap, acts);
   row.appendChild(bubble);
   const b = document.getElementById('chat-box');
   b.appendChild(row);
@@ -757,7 +862,7 @@ function createMissionActivityBlock(){
   }, 1000);
 
   return {
-    verbSpan, detailSpan, timerSpan, chevSpan, orchBar, logBox, logPre, summaryWrap, acts,
+    planCard, qaCard, verbSpan, detailSpan, timerSpan, chevSpan, orchBar, logBox, logPre, summaryWrap, acts,
     startedAt, timerId,
     stop(finalVerb, finalDetail){
       clearInterval(timerId);
@@ -1183,7 +1288,8 @@ function withDiagnostics(html,revision){
 }
 window.addEventListener('message',ev=>{
   const d=ev.data;
-  if(ev.source!==byId('preview-frame').contentWindow || ev.origin!=='null' ||
+  const _okOrig = ev.origin==='null' || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(ev.origin || '');
+  if(ev.source!==byId('preview-frame').contentWindow || !_okOrig ||
       d?.kind!=='nova-preview-error' || d.rev!==previewRevision ||
       typeof d.detail!=='string' || !byId('preview-error').classList.contains('hidden')) return;
   const line=Number.isSafeInteger(d.line) && d.line>0 ? ' · ligne '+d.line : '';
@@ -1223,7 +1329,22 @@ async function loadPreview(requestedEntry){
         try{ frame.focus(); }catch(_){}
       }
     };
-    frame.srcdoc = withDiagnostics(d.bundled_html || '',revision);
+    const obsHtml = withDiagnostics(d.bundled_html || '', revision);
+    let servedUrl = '';
+    try{
+      const srv = await invoke('serve_nova_preview', { projectId: curProj(), entry: d.entry || 'index.html', bundledHtml: obsHtml });
+      if(srv && srv.ok && srv.url) servedUrl = srv.url;
+    }catch(_){}
+    lastLocalPreviewUrl = servedUrl;
+    if(servedUrl){
+      frame.removeAttribute('srcdoc');
+      frame.src = servedUrl + '?rev=' + revision;
+      const urlIn = byId('browser-url-in');
+      if(urlIn) urlIn.value = 'nova://' + curProj() + '/' + (d.entry || 'index.html');
+      note.textContent = '🌐 Navigateur Intégré Nova · ' + servedUrl + ' · ' + ((d.bundled_html || '').length) + ' o';
+    } else {
+      frame.srcdoc = obsHtml;
+    }
     const blocked = (d.blocked_external || []).length;
     note.textContent = '🔒 Sandbox · origine opaque · CSP stricte · ' + d.entry + ' (' + d.bytes + ' o' + (blocked ? (', ' + blocked + ' ext. bloqué') : '') + ')';
   }catch(_){
@@ -2641,7 +2762,61 @@ document.getElementById('btn-prev-mob').addEventListener('click', () => {
 document.querySelector('.preview-stage').addEventListener('click', () => {
   try{ byId('preview-frame').focus(); }catch(_){}
 });
-document.getElementById('btn-prev-refresh').addEventListener('click', () => loadPreview(document.getElementById('preview-entry-select').value));
+document.getElementById('btn-prev-refresh').addEventListener('click', () => {
+  const u = (byId('browser-url-in')?.value || '').trim();
+  if(/^https?:\/\//i.test(u)) navigateNovaBrowser(u, false);
+  else loadPreview(document.getElementById('preview-entry-select').value || undefined);
+});
+async function navigateNovaBrowser(rawInput, openNativeWindow){
+  let target = (rawInput || '').trim();
+  if(!target){ return loadPreview(); }
+  if(target.startsWith('nova://')){
+    const parts = target.slice(7).split('/');
+    const ent = parts.slice(1).join('/') || 'index.html';
+    await loadPreview(ent);
+    if(openNativeWindow && lastLocalPreviewUrl && invoke){
+      await invoke('open_nova_browser', { url: lastLocalPreviewUrl, title: 'Nova Browser — ' + curProj() + '/' + ent }).catch(()=>{});
+    }
+    return;
+  }
+  if(!/^https?:\/\//i.test(target)){
+    target = /^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(target) ? ('https://' + target) : ('https://www.google.com/search?q=' + encodeURIComponent(target));
+  }
+  const urlIn = byId('browser-url-in');
+  if(urlIn) urlIn.value = target;
+  if(browserHistory[browserHistIdx] !== target){
+    browserHistory.splice(browserHistIdx + 1);
+    browserHistory.push(target);
+    browserHistIdx = browserHistory.length - 1;
+  }
+  // External sites (Google, GitHub, etc.) often block iframes via X-Frame-Options -> open in Nova's native WebView2 window!
+  const isLocal = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(target);
+  if((openNativeWindow || !isLocal) && invoke){
+    try{
+      await invoke('open_nova_browser', { url: target, title: 'Nova Browser — ' + target });
+      byId('preview-sec-note').textContent = '🌐 Ouvert dans la fenêtre Navigateur native Nova : ' + target;
+      return;
+    }catch(_){}
+  }
+  const fr = byId('preview-frame');
+  fr.removeAttribute('srcdoc');
+  fr.src = target;
+  byId('preview-sec-note').textContent = '🌐 Navigateur Intégré Nova · ' + target;
+}
+byId('btn-nav-go')?.addEventListener('click', () => navigateNovaBrowser(byId('browser-url-in')?.value, false));
+byId('browser-url-in')?.addEventListener('keydown', ev => { if(ev.key === 'Enter'){ ev.preventDefault(); navigateNovaBrowser(ev.target.value, false); } });
+byId('btn-nav-back')?.addEventListener('click', () => { if(browserHistIdx > 0){ browserHistIdx--; navigateNovaBrowser(browserHistory[browserHistIdx], false); } });
+byId('btn-nav-fwd')?.addEventListener('click', () => { if(browserHistIdx + 1 < browserHistory.length){ browserHistIdx++; navigateNovaBrowser(browserHistory[browserHistIdx], false); } });
+byId('btn-prev-novawin')?.addEventListener('click', async () => {
+  const u = (byId('browser-url-in')?.value || '').trim();
+  if(/^https?:\/\//i.test(u)) return navigateNovaBrowser(u, true);
+  if(!lastLocalPreviewUrl) await loadPreview(byId('preview-entry-select')?.value || undefined);
+  if(lastLocalPreviewUrl && invoke){
+    await invoke('open_nova_browser', { url: lastLocalPreviewUrl, title: 'Nova Browser — ' + curProj() }).catch(e => appendMsg('preview', 'Erreur fenêtre Nova : ' + String(e)));
+  }
+});
+byId('btn-prev-qa')?.addEventListener('click', () => { if(lastQaPayload) showQaOverlay(lastQaPayload); });
+byId('btn-close-qa-shot')?.addEventListener('click', () => byId('qa-shot-overlay')?.classList.add('hidden'));
 document.getElementById('btn-prev-fullscreen').addEventListener('click', () => togglePreviewFullscreen());
 document.getElementById('btn-prev-browser').addEventListener('click', openPreviewExternally);
 
@@ -2886,6 +3061,18 @@ function receiveMission(payload){
     }
     if(e.type === 'approval_timeout' || e.type === 'approval_resolved'){
       pendingApprovalId = null; document.getElementById('approval-banner').classList.add('hidden');
+    }
+    if(e.type === 'plan_steps' && Array.isArray(e.plan_steps) && activeMissionUi){
+      renderPlanCard(activeMissionUi.planCard, e.plan_steps);
+      if(e.plan_focus){
+        activeMissionUi.verbSpan.textContent = 'Nova en cours';
+        activeMissionUi.detailSpan.textContent = e.plan_focus;
+      }
+      if(appMode==='dev') scrollChatIfNearBottom(false);
+    }
+    if(e.type === 'qa_screenshot' && e.qa_screenshot && activeMissionUi){
+      renderQaCard(activeMissionUi.qaCard, e.qa_screenshot);
+      if(appMode==='dev') scrollChatIfNearBottom(false);
     }
     if(e.type === 'orchestrator_step' && e.orchestrator_step && activeMissionUi){
       const step = e.orchestrator_step;

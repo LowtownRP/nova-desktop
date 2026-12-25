@@ -7,8 +7,11 @@ use nova_client::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use ssh_tunnel::{ManagedSshTunnel, SshTunnelConfig, TunnelStatus};
-use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State};
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 use tokio::sync::{watch, Mutex};
@@ -45,6 +48,8 @@ struct DesktopState {
     profile: Mutex<ConnectionProfile>,
     tunnel: Arc<ManagedSshTunnel>,
     chat_cancel: Mutex<Option<watch::Sender<bool>>>,
+    preview_server_port: Mutex<Option<u16>>,
+    preview_html_store: Arc<RwLock<HashMap<String, String>>>,
 }
 
 fn save_keyring(user: &str, value: &str) -> Result<(), String> {
@@ -1313,6 +1318,126 @@ fn open_preview_in_browser(
     }))
 }
 
+async fn ensure_local_preview_server(state: &State<'_, DesktopState>) -> Result<u16, String> {
+    let mut guard = state.preview_server_port.lock().await;
+    if let Some(p) = *guard {
+        return Ok(p);
+    }
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| format!("Serveur HTTP local impossible : {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let store = Arc::clone(&state.preview_html_store);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let store = Arc::clone(&store);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let Ok(n) = stream.read(&mut buf).await else { return; };
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let raw_path = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let clean_path = raw_path.split('?').next().unwrap_or("/");
+                if clean_path == "/favicon.ico" {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                        .await;
+                    return;
+                }
+                let key = clean_path.trim_start_matches("/preview/");
+                let html_opt = store.read().ok().and_then(|m| m.get(key).cloned());
+                if let Some(html) = html_opt {
+                    let body = html.as_bytes();
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(hdr.as_bytes()).await;
+                    let _ = stream.write_all(body).await;
+                } else {
+                    let msg = b"<!doctype html><html><body style='background:#0d0e11;color:#9aa2b2;font-family:sans-serif;padding:24px'>Page Nova introuvable.</body></html>";
+                    let hdr = format!(
+                        "HTTP/1.1 404 Not Found\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        msg.len()
+                    );
+                    let _ = stream.write_all(hdr.as_bytes()).await;
+                    let _ = stream.write_all(msg).await;
+                }
+            });
+        }
+    });
+    *guard = Some(port);
+    Ok(port)
+}
+
+#[tauri::command]
+async fn serve_nova_preview(
+    state: State<'_, DesktopState>,
+    project_id: String,
+    entry: String,
+    bundled_html: String,
+) -> Result<Value, String> {
+    if bundled_html.len() > 6 * 1024 * 1024 {
+        return Err("Preview trop volumineuse (> 6 Mo).".into());
+    }
+    let clean = |s: &str| -> String {
+        let out: String = s
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            .take(64)
+            .collect();
+        if out.is_empty() { "index.html".into() } else { out }
+    };
+    let port = ensure_local_preview_server(&state).await?;
+    let key = format!("{}/{}", clean(&project_id), clean(&entry));
+    if let Ok(mut map) = state.preview_html_store.write() {
+        if map.len() > 24 {
+            map.clear();
+        }
+        map.insert(key.clone(), bundled_html);
+    }
+    let url = format!("http://127.0.0.1:{port}/preview/{key}");
+    Ok(json!({ "ok": true, "url": url, "port": port }))
+}
+
+#[tauri::command]
+async fn open_nova_browser(
+    app: AppHandle,
+    url: String,
+    title: Option<String>,
+) -> Result<Value, String> {
+    let trimmed = url.trim();
+    let parsed = url::Url::parse(trimmed).map_err(|e| format!("URL invalide : {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("Schéma URL non autorisé : {}", parsed.scheme()));
+    }
+    let win_title = title
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| format!("Nova Browser — {}", parsed.host_str().unwrap_or("Preview")));
+    if let Some(existing) = app.get_webview_window("nova-browser") {
+        let _ = existing.set_title(&win_title);
+        let _ = existing.navigate(parsed);
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(json!({ "ok": true, "reused": true, "url": trimmed }));
+    }
+    WebviewWindowBuilder::new(&app, "nova-browser", WebviewUrl::External(parsed))
+        .title(&win_title)
+        .inner_size(1280.0, 860.0)
+        .min_inner_size(720.0, 520.0)
+        .resizable(true)
+        .build()
+        .map_err(|e| format!("Impossible d'ouvrir la fenêtre Nova Browser : {e}"))?;
+    Ok(json!({ "ok": true, "reused": false, "url": trimmed }))
+}
+
+
 /// Checks for a signed .exe update directly on public GitHub Releases (`latest.json` configured in tauri.conf.json).
 #[tauri::command]
 async fn check_signed_update(app: AppHandle) -> Result<Value, String> {
@@ -1355,6 +1480,8 @@ pub fn run() {
         profile: Mutex::new(ConnectionProfile::default()),
         tunnel: ManagedSshTunnel::new(),
         chat_cancel: Mutex::new(None),
+        preview_server_port: Mutex::new(None),
+        preview_html_store: Arc::new(RwLock::new(HashMap::new())),
     };
 
     tauri::Builder::default()
@@ -1368,7 +1495,7 @@ pub fn run() {
         })
         .manage(state)
         .on_window_event(|win, ev| {
-            if matches!(ev, tauri::WindowEvent::Destroyed) {
+            if win.label() == "main" && matches!(ev, tauri::WindowEvent::Destroyed) {
                 let st = win.state::<DesktopState>();
                 st.tunnel.stop_sync();
             }
@@ -1425,6 +1552,8 @@ pub fn run() {
             api_web_search,
             api_project_preview,
             open_preview_in_browser,
+            serve_nova_preview,
+            open_nova_browser,
             check_signed_update,
             install_signed_update
         ])
