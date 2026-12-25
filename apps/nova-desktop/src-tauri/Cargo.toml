@@ -1,6 +1,6 @@
 [package]
 name = "nova-desktop"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2024"
 description = "Nova Desktop — Native Windows Tauri v2 Autonomous Dev & Audit Workbench"
 

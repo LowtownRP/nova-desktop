@@ -396,6 +396,11 @@ impl NovaClient {
             .await
     }
 
+    pub async fn delete_project(&self, project: &str) -> Result<Value, NovaError> {
+        self.delete_json(&format!("/api/projects/{}", encode_q(project)))
+            .await
+    }
+
     pub async fn import_project_files_with_prune(
         &self,
         project: &str,
@@ -404,7 +409,7 @@ impl NovaClient {
     ) -> Result<Value, NovaError> {
         self.post_json(
             &format!("/api/projects/{}/import", encode_q(project)),
-            &json!({"files": files, "prune": prune, "keep_nova_md": true}),
+            &json!({"files": files, "prune": prune, "keep_nova_md": !prune}),
         )
         .await
     }

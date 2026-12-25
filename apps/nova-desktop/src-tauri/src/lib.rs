@@ -778,6 +778,71 @@ async fn pick_local_folder() -> Result<Value, String> {
 }
 
 #[tauri::command]
+fn fingerprint_local_folder(folder_path: String) -> Result<Value, String> {
+    let root = std::path::PathBuf::from(folder_path.trim());
+    if !root.is_dir() {
+        return Ok(json!({"exists": false, "file_count": 0, "fingerprint": "DELETED"}));
+    }
+    let Ok(canon_root) = std::fs::canonicalize(&root) else {
+        return Ok(json!({"exists": false, "file_count": 0, "fingerprint": "DELETED"}));
+    };
+    let mut entries: Vec<String> = Vec::new();
+    let mut stack = vec![(canon_root.clone(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 6 {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for ent in rd.flatten() {
+            let p = ent.path();
+            let Ok(ft) = ent.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = ent.file_name().to_string_lossy().to_string();
+            if ft.is_dir() && !is_ignored_local_dir(&name) {
+                stack.push((p, depth + 1));
+            } else if ft.is_file() {
+                let rel = p
+                    .strip_prefix(&canon_root)
+                    .unwrap_or(&p)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let meta = ent.metadata().ok();
+                let len = meta.as_ref().map_or(0, std::fs::Metadata::len);
+                let mtime = meta
+                    .as_ref()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_secs());
+                entries.push(format!("{rel}|{len}|{mtime}"));
+            }
+        }
+    }
+    entries.sort();
+    let count = entries.len();
+    // FNV-1a 64-bit fast fingerprint (zero extra crate needed!)
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for item in &entries {
+        for &b in item.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    Ok(json!({
+        "exists": true,
+        "file_count": count,
+        "fingerprint": format!("{count}:{h:016x}")
+    }))
+}
+
+#[tauri::command]
 async fn import_local_folder(
     state: State<'_, DesktopState>,
     folder_path: String,
@@ -786,17 +851,29 @@ async fn import_local_folder(
     prune: Option<bool>,
 ) -> Result<Value, String> {
     let root = std::path::PathBuf::from(folder_path.trim());
+    let clean_proj = slugify_project_name(&project_id);
+    let do_prune = prune.unwrap_or(true);
+    let c = current_client(&state).await?;
     if !root.is_dir() {
+        if do_prune {
+            // Linked PC folder was deleted -> zero-trace purge on VPS!
+            let _ = c.delete_project(&clean_proj).await;
+            return Ok(json!({
+                "ok": true,
+                "project_id": clean_proj,
+                "folder_deleted": true,
+                "vps_purged": true,
+                "imported_count": 0,
+                "deleted_count": 0
+            }));
+        }
         return Err("Le dossier sélectionné n'existe pas ou n'est pas accessible.".into());
     }
-    let clean_proj = slugify_project_name(&project_id);
-    let c = current_client(&state).await?;
     if create_if_missing.unwrap_or(true) {
         c.create_project(&clean_proj, true)
             .await
             .map_err(|e| format!("Création projet échouée: {e}"))?;
     }
-    let do_prune = prune.unwrap_or(true);
     let (files, local_skipped) = scan_local_folder(&root);
     let empty_folder = files.is_empty();
     if empty_folder && !do_prune {
@@ -1329,6 +1406,7 @@ pub fn run() {
             create_local_project_folder,
             pick_local_folder,
             import_local_folder,
+            fingerprint_local_folder,
             sync_project_to_local_folder,
             open_local_folder,
             api_export_audit_md,
