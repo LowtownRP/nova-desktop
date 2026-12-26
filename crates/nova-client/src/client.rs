@@ -60,11 +60,11 @@ impl NovaClient {
     pub fn new(cfg: NovaClientConfig) -> Result<Self, NovaError> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
-            .user_agent("Nova-Client/0.9.2")
+            .user_agent("Nova-Client/1.4.0")
             .build()?;
         let stream_http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .user_agent("Nova-Client/0.9.2")
+            .user_agent("Nova-Client/1.4.0")
             .build()?;
         Ok(Self {
             base_url: cfg.base_url.trim_end_matches('/').to_string(),
@@ -407,9 +407,25 @@ impl NovaClient {
         files: Value,
         prune: bool,
     ) -> Result<Value, NovaError> {
+        self.import_project_files_with_sync(project, files, prune, &[])
+            .await
+    }
+
+    pub async fn import_project_files_with_sync(
+        &self,
+        project: &str,
+        files: Value,
+        prune: bool,
+        keep_paths: &[String],
+    ) -> Result<Value, NovaError> {
         self.post_json(
             &format!("/api/projects/{}/import", encode_q(project)),
-            &json!({"files": files, "prune": prune, "keep_nova_md": !prune}),
+            &json!({
+                "files": files,
+                "prune": prune,
+                "keep_nova_md": !prune,
+                "keep_paths": keep_paths
+            }),
         )
         .await
     }

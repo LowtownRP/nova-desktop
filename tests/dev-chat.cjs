@@ -21,7 +21,8 @@ const src=process.argv[2]||'apps/nova-desktop/frontend/index.html';
        if(name==='api_list_threads')return {threads:[]};
        if(name==='api_list_missions')return {missions:[{project_id:'cham',objective:'Mission cible',status:'completed'},{project_id:'cham2',objective:'Autre projet',status:'failed'}]};
        if(name==='api_activity')return {events:[{kind:'diff',path:'projects/cham2/index.html',summary:'Autre projet'},{kind:'diff',path:'projects/cham/index.html',summary:'Page cible'}]};
-       if(name==='api_start_mission')return new Promise(resolve=>window.startDev=()=>resolve({job_id:'dev1'}));
+       if(name==='api_start_mission')return new Promise(resolve=>window.startDev=()=>resolve({job_id: window._nextJobId || 'dev1'}));
+       if(name==='api_get_mission')return window._mockMissionSnapshot || {job_id:p.jobId,status:'running'};
        if(name==='api_stream_chat_assist')return new Promise((resolve,reject)=>{
          window.finishChat=()=>resolve({content:'Réponse **Chat** uniquement',meta:{actual_model:'chat1'}});
          window.stopChat=()=>reject('annulation');
@@ -92,7 +93,17 @@ const src=process.argv[2]||'apps/nova-desktop/frontend/index.html';
   await page.click('#cancel-btn');
   await ev({type:'cancelled',status:'cancelled',message:'Arrêt'});
   assert.deepEqual(await page.evaluate(()=>calls.filter(c=>['api_cancel_mission','api_stop_chat'].includes(c[0])).map(c=>c[0])),['api_stop_chat','api_cancel_mission']);
+  // v1.4.0 sync checks: live Antigravity feed + SSE disconnect recovery via api_get_mission
+  await page.evaluate(()=>{ window._nextJobId='dev-rec'; window._mockMissionSnapshot={job_id:'dev-rec',status:'completed',result:'Récupéré après coupure SSE',actual_model:'nova-coder',cycles_used:1}; });
+  await send('Test reprise SSE Dev');
+  await page.evaluate(()=>window.startDev());
+  await ev({type:'verify',status:'running',message:'cargo test --offline -> exit=0 PASS'},'dev-rec');
+  await ev({type:'lesson',status:'running',message:'Leçon enregistrée pour cham'},'dev-rec');
+  assert.match(await page.innerText('#chat-box'),/Vérif|Mémoire/i);
+  await page.evaluate(()=>events['nova-mission-disconnected']({payload:{job_id:'dev-rec'}}));
+  await page.waitForFunction(()=>byId('chat-box').innerText.includes('Récupéré après coupure SSE'), {timeout: 5000});
+  assert.match(await page.innerText('#sb-sync'),/Synchronisé/);
   assert.deepEqual(errors,[]);
-  console.log('OK · événements précoces, double flux, brouillons, aperçu différé, historique, annulations, déduplication');
+  console.log('OK · événements précoces, double flux, brouillons, aperçu différé, historique, annulations, déduplication, feed Antigravity & reprise SSE');
  } finally {await browser.close()}
 })().catch(err=>{console.error(err);process.exitCode=1})

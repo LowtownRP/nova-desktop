@@ -522,6 +522,24 @@ fn is_allowed_image_ext(rel: &str) -> bool {
         || low.ends_with(".png")
         || low.ends_with(".webp")
         || low.ends_with(".gif")
+        || low.ends_with(".ico")
+}
+
+fn is_allowed_binary_ext(rel: &str) -> bool {
+    if is_allowed_image_ext(rel) {
+        return true;
+    }
+    let low = rel.to_ascii_lowercase();
+    low.ends_with(".wasm")
+        || low.ends_with(".mp3")
+        || low.ends_with(".wav")
+        || low.ends_with(".ogg")
+        || low.ends_with(".glb")
+        || low.ends_with(".gltf")
+        || low.ends_with(".woff2")
+        || low.ends_with(".ttf")
+        || low.ends_with(".otf")
+        || low.ends_with(".pdf")
 }
 
 fn base64_encode_bytes(bytes: &[u8]) -> String {
@@ -609,13 +627,20 @@ fn safe_local_subpath(canon_root: &std::path::Path, rel: &str) -> Result<std::pa
     Ok(dest)
 }
 
-fn scan_local_folder(root: &std::path::Path) -> (Vec<Value>, Vec<Value>) {
+struct LocalFolderScan {
+    files: Vec<Value>,
+    skipped: Vec<Value>,
+    existing_paths: Vec<String>,
+}
+
+fn scan_local_folder(root: &std::path::Path, mirror_mode: bool) -> LocalFolderScan {
     let mut files = Vec::new();
     let mut skipped = Vec::new();
+    let mut existing_paths = Vec::new();
     let mut total_bytes = 0usize;
-    const MAX_FILES: usize = 60;
-    const MAX_FILE_BYTES: usize = 524_288;
-    const MAX_TOTAL_BYTES: usize = 1_400_000;
+    const MAX_FILES: usize = 250;
+    const MAX_FILE_BYTES: usize = 3_145_728;
+    const MAX_TOTAL_BYTES: usize = 12_000_000;
 
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
@@ -647,6 +672,8 @@ fn scan_local_folder(root: &std::path::Path) -> (Vec<Value>, Vec<Value>) {
                 skipped.push(json!({"path": rel, "reason": "fichier sensible bloqué"}));
                 continue;
             }
+            // Record every existing non-sensitive PC file so prune NEVER deletes files still present locally
+            existing_paths.push(rel.clone());
             let Ok(meta) = entry.metadata() else { continue };
             let sz = meta.len() as usize;
             if sz > MAX_FILE_BYTES || files.len() >= MAX_FILES || total_bytes + sz > MAX_TOTAL_BYTES {
@@ -659,9 +686,9 @@ fn scan_local_folder(root: &std::path::Path) -> (Vec<Value>, Vec<Value>) {
             {
                 total_bytes += raw.len();
                 files.push(json!({"path": rel, "content": txt, "encoding": "utf8"}));
-            } else if is_allowed_image_ext(&rel) {
+            } else if is_allowed_binary_ext(&rel) {
                 total_bytes += raw.len();
-                let target_rel = if rel.starts_with("assets/") {
+                let target_rel = if mirror_mode || !is_allowed_image_ext(&rel) || rel.starts_with("assets/") {
                     rel
                 } else {
                     format!("assets/{rel}")
@@ -676,7 +703,7 @@ fn scan_local_folder(root: &std::path::Path) -> (Vec<Value>, Vec<Value>) {
             }
         }
     }
-    (files, skipped)
+    LocalFolderScan { files, skipped, existing_paths }
 }
 
 fn sanitize_local_folder_name(raw: &str) -> Result<String, String> {
@@ -771,7 +798,9 @@ async fn pick_local_folder() -> Result<Value, String> {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "projet-nova".to_string());
     let suggested = slugify_project_name(&name);
-    let (files, skipped) = scan_local_folder(&path);
+    let scan = scan_local_folder(&path, true);
+    let files = scan.files;
+    let skipped = scan.skipped;
     Ok(json!({
         "cancelled": false,
         "path": path.to_string_lossy().to_string(),
@@ -879,8 +908,11 @@ async fn import_local_folder(
             .await
             .map_err(|e| format!("Création projet échouée: {e}"))?;
     }
-    let (files, local_skipped) = scan_local_folder(&root);
-    let empty_folder = files.is_empty();
+    let scan = scan_local_folder(&root, do_prune);
+    let files = scan.files;
+    let local_skipped = scan.skipped;
+    let existing_paths = scan.existing_paths;
+    let empty_folder = files.is_empty() && existing_paths.is_empty();
     if empty_folder && !do_prune {
         return Ok(json!({
             "ok": true,
@@ -892,7 +924,7 @@ async fn import_local_folder(
         }));
     }
     let mut res = c
-        .import_project_files_with_prune(&clean_proj, json!(files), do_prune)
+        .import_project_files_with_sync(&clean_proj, json!(files), do_prune, &existing_paths)
         .await
         .map_err(|e| e.to_string())?;
     if let Some(obj) = res.as_object_mut() {
@@ -1095,6 +1127,12 @@ async fn api_list_missions(state: State<'_, DesktopState>) -> Result<Value, Stri
     let c = current_client(&state).await?;
     let list = c.list_missions().await.map_err(|e| e.to_string())?;
     serde_json::to_value(list).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn api_get_mission(state: State<'_, DesktopState>, job_id: String) -> Result<Value, String> {
+    let c = current_client(&state).await?;
+    c.get_mission(&job_id).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1540,6 +1578,7 @@ pub fn run() {
             run_one_click_diagnostic,
             get_app_version,
             api_list_missions,
+            api_get_mission,
             api_start_mission,
             api_cancel_mission,
             api_delete_mission,
@@ -1583,5 +1622,23 @@ mod tests {
         assert_eq!(sanitize_local_folder_name("  Mon Site Web  ").unwrap(), "Mon Site Web");
         assert!(sanitize_local_folder_name("bad/name").is_err());
         assert!(sanitize_local_folder_name("..").is_err());
+    }
+
+    #[test]
+    fn test_scan_local_folder_preserves_wasm_and_keep_paths() {
+        let dir = std::env::temp_dir().join(format!("nova_sync_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("index.html"), "<html>ok</html>").unwrap();
+        std::fs::write(dir.join("game.wasm"), b"\x00asm\x01\x00\x00\x00").unwrap();
+        std::fs::write(dir.join("blob.bin"), b"\x00\x01\x02\x03").unwrap();
+        let scan = scan_local_folder(&dir, true);
+        let (files, skipped, existing) = (scan.files, scan.skipped, scan.existing_paths);
+        assert!(existing.contains(&"index.html".to_string()));
+        assert!(existing.contains(&"game.wasm".to_string()));
+        assert!(existing.contains(&"blob.bin".to_string()));
+        assert!(files.iter().any(|f| f["path"] == "game.wasm" && f["encoding"] == "base64"));
+        assert!(skipped.iter().any(|f| f["path"] == "blob.bin"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

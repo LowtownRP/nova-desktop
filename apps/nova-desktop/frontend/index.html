@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Nova Desktop v1.3.0</title>
+<title>Nova Desktop v1.4.0</title>
 <style>
   /* Obsidian Minimalist IDE (style Antigravity, ultra-léger ancien PC : sans flou GPU ni animation continue) */
   :root{
@@ -123,6 +123,16 @@
   .act-timer{color:var(--muted);font-family:var(--mono);font-size:11px;background:var(--canvas);border:1px solid var(--border);border-radius:6px;padding:1px 6px;flex-shrink:0}
   .act-chev{color:var(--muted);font-size:13px;flex-shrink:0}
   .act-log-box{background:var(--elev);border:1px solid var(--border2);border-radius:10px;padding:10px 12px;margin:0 0 10px;max-height:260px;overflow:auto;font-family:var(--mono);font-size:11.5px;color:var(--sec);line-height:1.48}
+  .nova-feed{display:flex;flex-direction:column;gap:4px;margin:4px 0 8px;padding:8px 10px;background:rgba(16,20,28,.72);border:1px solid var(--border);border-radius:10px;max-height:210px;overflow:auto}
+  .nova-feed-row{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.42;color:var(--sec);padding:2px 4px;border-radius:6px}
+  .nova-feed-row.latest{color:var(--text);background:rgba(56,189,248,.07)}
+  .nova-feed-ic{flex-shrink:0;width:18px;text-align:center;font-size:12px}
+  .nova-feed-tag{flex-shrink:0;font-family:var(--mono);font-size:10.5px;padding:1px 6px;border-radius:5px;background:var(--elev2);color:var(--accent);text-transform:uppercase;letter-spacing:.4px}
+  .nova-feed-tag.ok{color:var(--ok);background:#052e22}
+  .nova-feed-tag.warn{color:var(--warn);background:#2d1c06}
+  .nova-feed-txt{flex:1;min-width:0;word-break:break-word}
+  .sb-sync{color:var(--ok);font-family:var(--mono);font-size:11px}
+  .sb-sync.busy{color:var(--warn)}
   .domain-bar{display:flex;flex-wrap:wrap;gap:5px;padding-bottom:4px;border-bottom:1px solid var(--border)}
   .domain-chip{background:rgba(255,255,255,.025);border:1px solid var(--border);border-radius:99px;padding:3px 9px;font-size:11px;color:var(--sec);font-weight:500;transition:background .12s,border-color .12s,color .12s}
   .domain-chip:hover{background:var(--elev2);border-color:rgba(96,165,250,.4);color:var(--text)}
@@ -272,7 +282,7 @@
 <!-- Modals -->
 <div id="setup-modal" class="modal hidden">
   <div class="modal-box" style="width:450px">
-    <div id="setup-brand" class="brand"><span class="brand-spark">✦</span> Nova Desktop v1.3.0 — Connexion VPS</div>
+    <div id="setup-brand" class="brand"><span class="brand-spark">✦</span> Nova Desktop v1.4.0 — Connexion VPS</div>
     <div style="font-size:12px;color:var(--muted)">Profil &amp; token chiffrés dans Windows Credential Manager (aucun secret en clair).</div>
     <select id="cfg-mode">
       <option value="ssh_tunnel">Tunnel SSH intégré (compte restreint nova-tunnel)</option>
@@ -402,7 +412,7 @@
 <!-- Top Chrome with Global Chat | Dev Switch -->
 <div class="topbar">
   <button id="btn-toggle-sidebar" class="ghost" title="Afficher/Masquer barre latérale">☰</button>
-  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v1.3.0</span>
+  <span id="app-brand" class="brand"><span class="brand-spark">✦</span> Nova v1.4.0</span>
 
   <div class="mode-switch" role="tablist" aria-label="Mode Nova">
     <button id="btn-app-mode-chat" class="mode-tab" role="tab">💬 Chat</button>
@@ -655,6 +665,7 @@
 <!-- Compact Status Bar -->
 <div class="statusbar">
   <span id="sb-conn" class="sb-click">Déconnecté</span>
+  <span id="sb-sync" class="sb-sync">● Synchronisé</span>
   <span id="sb-mode" style="color:var(--accent)">Mode: Dev (Nova Lead)</span>
   <span id="sb-eco" style="color:var(--accent)">Routage: Auto (0€→ZDR · max $0.05)</span>
   <span id="sb-budget" class="sb-click">Crédit: —</span>
@@ -815,6 +826,96 @@ function renderQaCard(card, qa){
   card.appendChild(meta);
 }
 
+let missionReconnectTimer = null;
+function stopMissionReconnectPoll(){
+  if(missionReconnectTimer){ clearInterval(missionReconnectTimer); missionReconnectTimer = null; }
+}
+function setSyncState(busy, label){
+  const p = byId('sb-sync');
+  if(!p) return;
+  p.classList.toggle('busy', !!busy);
+  p.textContent = label || (busy ? '◌ Synchronisation…' : '● Synchronisé');
+}
+function pushLiveFeedEvent(feedBox, evType, msg){
+  if(!feedBox || !msg) return;
+  const skipTypes = new Set(['usage', 'plan_steps', 'qa_screenshot', 'orchestrator_step', 'result']);
+  if(skipTypes.has(evType)) return;
+  const clean = String(msg).replace(/\s+/g, ' ').trim();
+  if(!clean) return;
+  let ic = '▸', tag = evType || 'info', cls = '';
+  const low = clean.toLowerCase();
+  if(evType === 'lesson'){ ic = '🧠'; tag = 'Mémoire'; cls = 'ok'; }
+  else if(evType === 'preview_ready'){ ic = '👁'; tag = 'Preview'; cls = 'ok'; }
+  else if(evType === 'verify'){ ic = low.includes('pass') || low.includes('exit=0') ? '✅' : '🧪'; tag = 'Vérif'; cls = low.includes('pass') ? 'ok' : (low.includes('fail') || low.includes('échec') ? 'warn' : ''); }
+  else if(evType === 'cycle'){ ic = '⚡'; tag = 'Cycle'; }
+  else if(low.includes('create_custom_tool') || low.includes('run_custom_tool') || low.includes('outil forgé')){ ic = '🔧'; tag = 'Outil'; cls = 'ok'; }
+  else if(low.includes('security') || low.includes('sécurité') || low.includes('red-team')){ ic = '🛡️'; tag = 'Sécurité'; }
+  else if(low.includes('write_file') || low.includes('patch_file') || low.includes('index.html') || low.includes('créé')){ ic = '✍️'; tag = 'Code'; }
+  else if(low.includes('cargo') || low.includes('pytest') || low.includes('exec_cmd') || low.includes('wasm')){ ic = '⚙️'; tag = 'Sandbox'; }
+  else if(evType === 'status'){ ic = '🔍'; tag = 'Analyse'; }
+  else if(evType === 'error' || evType === 'cancelled'){ ic = '⚠'; tag = evType === 'cancelled' ? 'Annulé' : 'Erreur'; cls = 'warn'; }
+  feedBox.classList.remove('hidden');
+  for(const r of feedBox.querySelectorAll('.nova-feed-row.latest')) r.classList.remove('latest');
+  const row = el('div', 'nova-feed-row latest');
+  row.append(
+    el('span', 'nova-feed-ic', ic),
+    el('span', 'nova-feed-tag' + (cls ? ' ' + cls : ''), tag),
+    el('span', 'nova-feed-txt', clean.length > 220 ? (clean.slice(0, 217) + '…') : clean)
+  );
+  feedBox.appendChild(row);
+  while(feedBox.children.length > 40) feedBox.removeChild(feedBox.firstChild);
+  feedBox.scrollTop = feedBox.scrollHeight;
+}
+function startMissionReconnectPoll(jobId){
+  if(!invoke || !jobId || missionReconnectTimer) return;
+  setSyncState(true, '◌ Reconnexion…');
+  if(activeMissionUi){
+    activeMissionUi.verbSpan.textContent = 'Reconnexion VPS';
+    activeMissionUi.detailSpan.textContent = 'Flux SSE interrompu — reprise automatique en cours…';
+    pushLiveFeedEvent(activeMissionUi.feedBox, 'status', 'Flux SSE coupé — reprise automatique du suivi sur le VPS…');
+  }
+  let fails = 0;
+  missionReconnectTimer = setInterval(async () => {
+    if(!views.dev.busy || !activeMissionUi || activeJobId !== jobId){
+      stopMissionReconnectPoll();
+      return;
+    }
+    try{
+      const m = await invoke('api_get_mission', {jobId});
+      if(!m || typeof m !== 'object' || !m.status){
+        fails++;
+        if(fails >= 8){
+          stopMissionReconnectPoll();
+          receiveMission({job_id: jobId, disconnected: true, forceAbort: true});
+        }
+        return;
+      }
+      fails = 0;
+      if(['completed','failed','cancelled'].includes(m.status)){
+        stopMissionReconnectPoll();
+        receiveMission({
+          job_id: jobId,
+          event: {
+            type: m.status === 'failed' ? 'error' : (m.status === 'cancelled' ? 'cancelled' : 'result'),
+            status: m.status,
+            message: m.result || m.error || '',
+            preview_entry: m.preview_entry || null,
+            actual_model: m.actual_model || null,
+            fallback_used: !!m.fallback_used,
+            cycles_used: m.cycles_used
+          }
+        });
+      }
+    }catch(_){
+      fails++;
+      if(fails >= 10){
+        stopMissionReconnectPoll();
+        receiveMission({job_id: jobId, disconnected: true, forceAbort: true});
+      }
+    }
+  }, 2500);
+}
+
 function createMissionActivityBlock(){
   // Exact Antigravity-style collapsible live activity line: "Création de index.html   Nova Coder   4s ›"
   const row = el('div', 'msg-row assistant');
@@ -823,7 +924,7 @@ function createMissionActivityBlock(){
   const strip = el('div', 'activity-strip');
   const dotSpan = el('span', 'act-dot');
   const verbSpan = el('span', 'act-verb', 'Démarrage');
-  const detailSpan = el('span', 'act-detail', 'Nova v3 analyse le domaine et le projet…');
+  const detailSpan = el('span', 'act-detail', 'Nova Lead analyse le domaine et planifie…');
   const timerSpan = el('span', 'act-timer', '0s');
   const chevSpan = el('span', 'act-chev', '›');
   strip.append(dotSpan, verbSpan, detailSpan, timerSpan, chevSpan);
@@ -831,6 +932,7 @@ function createMissionActivityBlock(){
   const planCard = el('div', 'plan-card hidden');
   const qaCard = el('div', 'qa-card hidden');
   const orchBar = el('div', 'orch-bar hidden');
+  const feedBox = el('div', 'nova-feed hidden');
   const logBox = el('div', 'act-log-box hidden');
   const logPre = el('pre', '', '');
   logBox.appendChild(logPre);
@@ -848,7 +950,7 @@ function createMissionActivityBlock(){
     chevSpan.textContent = expanded ? '⌄' : '›';
   });
 
-  bubble.append(planCard, strip, qaCard, orchBar, logBox, summaryWrap, acts);
+  bubble.append(planCard, strip, qaCard, orchBar, feedBox, logBox, summaryWrap, acts);
   row.appendChild(bubble);
   const b = document.getElementById('chat-box');
   b.appendChild(row);
@@ -862,7 +964,7 @@ function createMissionActivityBlock(){
   }, 1000);
 
   return {
-    planCard, qaCard, verbSpan, detailSpan, timerSpan, chevSpan, orchBar, logBox, logPre, summaryWrap, acts,
+    planCard, qaCard, verbSpan, detailSpan, timerSpan, chevSpan, orchBar, feedBox, logBox, logPre, summaryWrap, acts,
     startedAt, timerId,
     stop(finalVerb, finalDetail){
       clearInterval(timerId);
@@ -1626,6 +1728,8 @@ async function loadProjects(){
 }
 async function onProjectChanged(){
   try{ localStorage.setItem('nova_last_project', curProj()); }catch(_){}
+  stopMissionReconnectPoll();
+  setSyncState(false, '● Synchronisé');
   previewRevision++;
   pendingPreview=null; rollbackReady=false; activeJobId=null;
   lastPreviewBundle = null;
@@ -1635,12 +1739,14 @@ async function onProjectChanged(){
   byId('preview-dot').classList.add('hidden');
   views.dev=newView();
   if(appMode==='dev') resetConversation();
-  if(byId('tab-btn-preview').classList.contains('active')) loadPreview();
   projectFiles=[]; attachedCharsEst={};
   for(const name of ['file-tree','file-view-wrap','tab-diffs','term-out','jobs-list','threads-list']){
     byId(name).replaceChildren();
   }
   await Promise.all([loadTree(), loadThreads(), loadMissions(), loadActivity()]);
+  if(byId('tab-btn-preview').classList.contains('active') && projectFiles.some(f => /\.html?$/i.test(f))){
+    loadPreview();
+  }
   updateLocalFolderUi();
 }
 function smartShortTitle(raw, maxLen){
@@ -2374,20 +2480,28 @@ async function pollLinkedPcFolderMirror(){
         delete _pcWatchLastFp[proj];
         const sb = byId('sb-mode');
         if(sb) sb.textContent = '🗑 Dossier PC supprimé → VPS purgé (0 trace) : ' + proj;
-        loadProjects().catch(()=>{});
+        setSyncState(false, '● VPS purgé (0 trace)');
+        await loadProjects().catch(()=>{});
+        await onProjectChanged().catch(()=>{});
       }
       return;
     }
     if(fp.fingerprint !== prev.fingerprint){
+      setSyncState(true, '◌ Sync PC→VPS…');
       const r = await invoke('import_local_folder', {folderPath: linked.path, projectId: proj, createIfMissing: false, prune: true});
       const sb = byId('sb-mode');
       if(r?.wiped_clean){
         if(sb) sb.textContent = '🗑 Dossier PC vidé → VPS purgé intégralement (0 sauvegarde)';
-        onProjectChanged().catch(()=>{});
+        setSyncState(false, '● VPS purgé (0 trace)');
+        await onProjectChanged().catch(()=>{});
       } else if(r?.deleted_count > 0 || r?.imported_count > 0){
         const dTxt = r.deleted_count > 0 ? (' · ' + r.deleted_count + ' supprimé(s) sur VPS') : '';
         if(sb) sb.textContent = '🔄 Synchro auto PC→VPS : ' + (r.imported_count || 0) + ' fichier(s)' + dTxt;
-        loadPreview().catch(()=>{});
+        setSyncState(false, '● Synchronisé');
+        await Promise.all([loadTree().catch(()=>{}), loadActivity().catch(()=>{})]);
+        if(projectFiles.some(f => /\.html?$/i.test(f))) loadPreview().catch(()=>{});
+      } else {
+        setSyncState(false, '● Synchronisé');
       }
     }
   }catch(_){} finally{ _pcWatchBusy = false; }
@@ -2584,6 +2698,8 @@ async function sendPrompt(){
     }
   } else {
     const devMode=byId('dev-exec-mode').value || 'auto';
+    stopMissionReconnectPoll();
+    setSyncState(true, '◌ Nova travaille…');
     activeJobId=null; activeMissionProject=project; earlyEvents=[]; pendingApprovalId=null; rollbackReady=false;
     missionLines=[]; activeOrchSteps=[];
     activeMissionUi = createMissionActivityBlock();
@@ -3042,6 +3158,12 @@ function receiveMission(payload){
     }
     if(!payload.job_id || payload.job_id!==activeJobId) return;
     if(payload.disconnected){
+      if(!payload.forceAbort && invoke){
+        startMissionReconnectPoll(activeJobId);
+        return;
+      }
+      stopMissionReconnectPoll();
+      setSyncState(false, '⚠ Flux interrompu');
       activeMissionUi.stop('Suivi interrompu','Consulte Missions pour vérifier le statut sur le VPS.');
       activeMissionUi=null; pendingApprovalId=null;
       finishMode('dev','Suivi interrompu · voir Missions');
@@ -3108,11 +3230,14 @@ function receiveMission(payload){
       }
     }
     if(activeMissionUi && e.type !== 'result'){
-      for(const l of ('[' + e.type + '] ' + e.message).split('\n')) missionLines.push(l);
+      for(const l of ('[' + e.type + '] ' + (e.message || '')).split('\n')) missionLines.push(l);
       if(missionLines.length > MAX_LINES) missionLines = ['... (tronqué aux ' + MAX_LINES + ' dernières lignes) ...'].concat(missionLines.slice(-MAX_LINES));
+      pushLiveFeedEvent(activeMissionUi.feedBox, e.type, e.message);
       scheduleFlush();
     }
     if(['completed','failed','cancelled'].includes(e.status)){
+      stopMissionReconnectPoll();
+      setSyncState(false, '● Synchronisé');
       pendingApprovalId=null;
       const didModify = e.status==='completed' && e.actual_model!=='nova-preview' && e.cycles_used !== 0;
       rollbackReady=didModify;
