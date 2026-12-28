@@ -27,7 +27,7 @@ pub struct Versions {
     records:VersionMap,
 }
 #[derive(PartialEq,Debug)]
-pub enum Change { Same, Transfer, Conflict }
+pub enum Change { Same, Transfer, KeepDest, Conflict }
 #[derive(PartialEq,Debug)]
 pub enum DeleteAction { Keep, Delete, Conflict }
 impl Versions {
@@ -44,11 +44,13 @@ impl Versions {
     pub fn has_baseline(&self)->bool{
         !self.records.is_empty()
     }
-    // A transfer is safe only when the destination still matches the last common copy.
+    // 3-way compare: transfer only if dest still matches base; if source still matches base while dest moved ahead, keep dest (not a conflict).
     pub fn compare(&self,name:&str,source:&str,dest:Option<&str>)->Change{
         if dest==Some(source) {return Change::Same;}
         let previous=self.records.get(&digest(name.as_bytes())).map(String::as_str);
-        if dest==previous {Change::Transfer} else {Change::Conflict}
+        if dest==previous {return Change::Transfer;}
+        if previous==Some(source) && dest.is_some() {return Change::KeepDest;}
+        Change::Conflict
     }
     // A deletion is safe only when the path was previously synced and destination still matches that common hash.
     pub fn compare_delete(&self,name:&str,dest_hash:&str)->DeleteAction{
@@ -140,6 +142,7 @@ mod tests{
         let v=Versions::load(dir.clone(),"one").unwrap();
         assert_eq!(v.compare("src","b",Some("a")),Change::Transfer);
         assert_eq!(v.compare("src","b",Some("b")),Change::Same);
+        assert_eq!(v.compare("src","a",Some("c")),Change::KeepDest);
         assert_eq!(v.compare("src","b",Some("c")),Change::Conflict);
         assert_eq!(v.compare("src","b",None),Change::Conflict);
         fs::remove_file(v.path).unwrap();

@@ -2182,7 +2182,7 @@ dependencies = [
 
 [[package]]
 name = "nova-desktop"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "keyring",
  "nova-client",

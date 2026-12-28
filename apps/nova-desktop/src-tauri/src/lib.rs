@@ -983,6 +983,7 @@ async fn import_local_folder(
         if target.is_some_and(|(path,_)|path.as_str()!=rel){return Err(format!("Majuscules différentes sur le VPS · {rel}"));}
         if target.is_none() && partial {return Err(format!("Export VPS incomplet. Impossible de comparer {rel}."));}
         let action=versions.compare(rel,&src,target.map(|(_,v)|v.as_str()));
+        if action==Change::KeepDest {continue;}
         recorded.push((rel.to_owned(),src));
         if action==Change::Conflict {conflicts.push(rel.to_owned());}
         if action!=Change::Same {delta.push(item);}
@@ -1063,6 +1064,7 @@ async fn sync_project_to_local_folder(
         let src=digest(&raw);
         let old=sync_guard::current(&dest).map_err(|e|format!("{rel} · {e}"))?;
         let action=versions.compare(rel,&src,old.as_deref());
+        if action==Change::KeepDest {continue;}
         recorded.push((rel.to_owned(),src));
         if action==Change::Conflict {conflicts.push(rel.to_owned());}
         if action!=Change::Same {delta.push((rel,old,raw));}

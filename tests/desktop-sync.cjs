@@ -16,7 +16,7 @@ const path=require("node:path");
       window.__TAURI__={event:{listen:(name,fn)=>state.handlers[name]=fn},core:{invoke:async(name,p)=>{
         state.calls.push(name);
         switch(name){
-          case 'get_app_version':return '1.5.1';
+          case 'get_app_version':return '1.5.2';
           case 'load_saved_connection':return {};
           case 'api_activity':return {events:state.events||[]};
           case 'api_list_missions':return {missions:[{job_id:'t1',project_id:'atelier',objective:'Valider les tests',status:'completed',result:'⚠ Validation incomplète · FAIL'}]};

@@ -1135,7 +1135,7 @@ function createMissionActivityBlock(){
       timerSpan.textContent = formatDuration((Date.now() - startedAt) / 1000);
       if(finalVerb) verbSpan.textContent = finalVerb;
       if(finalDetail) detailSpan.textContent = finalDetail;
-      const isErr = /erreur|fail|annul|vérifier/i.test(String(finalVerb || ''));
+      const isErr = /erreur|fail|annul|vérifier|bloqu/i.test(String(finalVerb || ''));
       strip.classList.add(isErr ? 'err' : 'done');
     }
   };
