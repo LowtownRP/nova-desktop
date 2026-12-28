@@ -28,6 +28,8 @@ pub struct Versions {
 }
 #[derive(PartialEq,Debug)]
 pub enum Change { Same, Transfer, Conflict }
+#[derive(PartialEq,Debug)]
+pub enum DeleteAction { Keep, Delete, Conflict }
 impl Versions {
     pub fn load(dir:PathBuf,scope:&str)->Result<Self,String>{
         fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
@@ -39,14 +41,31 @@ impl Versions {
         };
         Ok(Self{path,records})
     }
+    pub fn has_baseline(&self)->bool{
+        !self.records.is_empty()
+    }
     // A transfer is safe only when the destination still matches the last common copy.
     pub fn compare(&self,name:&str,source:&str,dest:Option<&str>)->Change{
         if dest==Some(source) {return Change::Same;}
         let previous=self.records.get(&digest(name.as_bytes())).map(String::as_str);
         if dest==previous {Change::Transfer} else {Change::Conflict}
     }
+    // A deletion is safe only when the path was previously synced and destination still matches that common hash.
+    pub fn compare_delete(&self,name:&str,dest_hash:&str)->DeleteAction{
+        match self.records.get(&digest(name.as_bytes())).map(String::as_str) {
+            None => DeleteAction::Keep,
+            Some(prev) if prev==dest_hash => DeleteAction::Delete,
+            Some(_) => DeleteAction::Conflict,
+        }
+    }
     pub fn record(&mut self,name:&str,hash:String){
         self.records.insert(digest(name.as_bytes()),hash);
+    }
+    pub fn forget(&mut self,name:&str){
+        self.records.remove(&digest(name.as_bytes()));
+    }
+    pub fn clear(&mut self){
+        self.records.clear();
     }
     pub fn save(&self)->Result<(),String>{
         let raw=serde_json::to_vec(&self.records).map_err(|e|e.to_string())?;
@@ -82,6 +101,25 @@ pub fn replace(path:&Path,bytes:&[u8],expected:Option<&str>,check:bool)->Result<
     })();
     if result.is_err(){let _=fs::remove_file(&tmp);}
     result
+}
+
+pub fn remove_if_unchanged(root:&Path,path:&Path,expected:&str)->Result<bool,String>{
+    if linked(path){return Err("Lien ou jonction ignoré.".into());}
+    match current(path)? {
+        None => return Ok(false),
+        Some(actual) if actual!=expected => {
+            return Err("Le fichier a changé avant suppression. Copie PC préservée.".into());
+        }
+        Some(_) => {}
+    }
+    fs::remove_file(path).map_err(|e|e.to_string())?;
+    let mut cur=path.parent().map(Path::to_path_buf);
+    while let Some(dir)=cur {
+        if dir==root || !dir.starts_with(root) {break;}
+        if fs::remove_dir(&dir).is_err() {break;}
+        cur=dir.parent().map(Path::to_path_buf);
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -134,5 +172,44 @@ mod tests{
     fn missing_folder_not_a_delete(){
         let f=super::super::local_stamp(temp("missing").to_string_lossy().to_string()).unwrap();
         assert_eq!(f["exists"],false);
+    }
+    #[test]
+    fn proven_delete_only_for_synced_unchanged_files(){
+        let dir=temp("del");
+        let _=fs::remove_dir_all(&dir);
+        let mut v=Versions::load(dir.clone(),"proj").unwrap();
+        assert!(!v.has_baseline());
+        // Never synced -> MUST keep!
+        assert_eq!(v.compare_delete("index.html","h1"),DeleteAction::Keep);
+        v.record("index.html","h1".into());
+        assert!(v.has_baseline());
+        // Synced & destination still matches baseline -> proven safe delete!
+        assert_eq!(v.compare_delete("index.html","h1"),DeleteAction::Delete);
+        // Synced & destination modified since last sync -> conflict!
+        assert_eq!(v.compare_delete("index.html","h2"),DeleteAction::Conflict);
+        v.forget("index.html");
+        assert!(!v.has_baseline());
+        assert_eq!(v.compare_delete("index.html","h1"),DeleteAction::Keep);
+        let _=fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn remove_if_unchanged_protects_concurrent_edits(){
+        let dir=temp("rmguard");
+        let _=fs::remove_dir_all(&dir);
+        let sub=dir.join("sub");
+        let file=sub.join("a.txt");
+        replace(&file,b"v1",None,true).unwrap();
+        let h1=current(&file).unwrap().unwrap();
+        fs::write(&file,b"edited").unwrap();
+        // Concurrent edit must block deletion!
+        assert!(remove_if_unchanged(&dir,&file,&h1).is_err());
+        assert!(file.exists());
+        // Matching current hash deletes file & cleans empty parent dir inside root!
+        let h2=current(&file).unwrap().unwrap();
+        assert!(remove_if_unchanged(&dir,&file,&h2).unwrap());
+        assert!(!file.exists());
+        assert!(!sub.exists());
+        assert!(dir.exists());
+        let _=fs::remove_dir_all(&dir);
     }
 }

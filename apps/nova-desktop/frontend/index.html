@@ -506,7 +506,7 @@
     <div class="card">
       <div style="font-weight:600;margin-bottom:6px">Associer un dossier existant</div>
       <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">
-        Le dossier est lié à un projet du même nom sur le VPS. Les suppressions ne sont pas propagées. En cas de conflit, choisis la copie à conserver.
+        Le dossier est lié à un projet du même nom sur le VPS. Les fichiers sont comparés par empreinte SHA-256 ; un dossier absent ou jamais synchronisé ne supprime jamais rien sur le VPS.
       </div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <button id="btn-pick-folder" class="primary">Choisir un dossier</button>
@@ -520,6 +520,10 @@
       <label id="auto-sync-wrap" class="hidden" style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11.5px;color:var(--sec);cursor:pointer">
         <input id="chk-auto-sync" type="checkbox" checked />
         <span>Copie automatique des changements dans les deux sens</span>
+      </label>
+      <label id="sync-deletes-wrap" class="hidden" style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11.5px;color:var(--sec);cursor:pointer">
+        <input id="chk-sync-deletes" type="checkbox" checked />
+        <span>Supprimer aussi sur le VPS (zéro sauvegarde) quand je supprime un fichier déjà synchronisé sur mon PC</span>
       </label>
       <div id="local-folder-status" style="font-size:11.5px;font-family:var(--mono);color:var(--muted);margin-top:6px"></div>
     </div>
@@ -2479,10 +2483,12 @@ function slugifyProjInput(raw){
 function getLinkedFolderMap(){
   try{ return JSON.parse(localStorage.getItem('nova_local_folders_v1') || '{}') || {}; }catch(_){ return {}; }
 }
-function saveLinkedFolder(proj, folderPath, autoSync){
+function saveLinkedFolder(proj, folderPath, autoSync, syncDeletes){
   const map = getLinkedFolderMap();
-  if(map[proj]?.path!==folderPath)syncStatus.delete(proj);
-  if(folderPath) map[proj] = { path: folderPath, autoSync: autoSync !== false };
+  const prev = map[proj];
+  if(prev?.path!==folderPath)syncStatus.delete(proj);
+  const keepDel = syncDeletes === undefined ? (prev ? prev.syncDeletes !== false : true) : (syncDeletes !== false);
+  if(folderPath) map[proj] = { path: folderPath, autoSync: autoSync !== false, syncDeletes: keepDel };
   else delete map[proj];
   try{ localStorage.setItem('nova_local_folders_v1', JSON.stringify(map)); }catch(_){}
   updateLocalFolderUi();
@@ -2501,6 +2507,8 @@ function updateLocalFolderUi(){
   const openBtn = byId('btn-open-local-folder');
   const autoWrap = byId('auto-sync-wrap');
   const autoChk = byId('chk-auto-sync');
+  const delWrap = byId('sync-deletes-wrap');
+  const delChk = byId('chk-sync-deletes');
   const topBtn = byId('btn-local-sync-top');
   const openTopBtn = byId('btn-open-folder-top');
 
@@ -2510,11 +2518,14 @@ function updateLocalFolderUi(){
     openBtn.classList.remove('hidden');
     autoWrap.classList.remove('hidden');
     autoChk.checked = linked ? linked.autoSync !== false : true;
+    if(delWrap) delWrap.classList.remove('hidden');
+    if(delChk) delChk.checked = linked ? linked.syncDeletes !== false : true;
   } else {
     pathEl.textContent = 'Aucun dossier PC lié au projet "' + proj + '"';
     actionsEl.classList.add('hidden');
     openBtn.classList.add('hidden');
     autoWrap.classList.add('hidden');
+    if(delWrap) delWrap.classList.add('hidden');
   }
   if(linked){
     const shortFolder = linked.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || proj;
@@ -2627,9 +2638,9 @@ async function pickLocalFolderAction(){
     const targetProj = res.suggested_name || slugifyProjInput(res.name) || curProj();
     st.style.color = 'var(--muted)';
     st.textContent = 'Liaison automatique de "' + res.name + '" (' + res.file_count + ' fichier(s))...';
-    const imp = await sendFolder(targetProj,res.path,true,true);
+    const imp = await sendFolder(targetProj,res.path,true,true,null,false);
     const finalProj = imp?.project_id || targetProj;
-    saveLinkedFolder(finalProj, res.path, true);
+    saveLinkedFolder(finalProj, res.path, true, true);
     await loadProjects();
     byId('project-select').value = finalProj;
     await onProjectChanged();
@@ -2679,23 +2690,50 @@ async function stamp(path){
   if(!fp?.exists || !fp.fingerprint)throw Error('Dossier PC inaccessible. Copie VPS préservée.');
   return fp;
 }
-function syncResult(proj,key,fp,n,skipped,dir){
+function clearStalePreview(proj){
+  if(proj!==curProj())return;
+  previewRevision++;
+  lastLocalPreviewUrl='';
+  lastPreviewBundle=null;
+  const frame=byId('preview-frame');
+  if(frame){frame.removeAttribute('src');frame.srcdoc='';}
+  const sel=byId('preview-entry-select');
+  if(sel)sel.replaceChildren();
+  const note=byId('preview-sec-note');
+  if(note)note.textContent='🔒 Aucun aperçu actif · fichiers supprimés';
+}
+function syncResult(proj,key,fp,n,skipped,dir,deleted=0,wiped=false){
   if(fp)stamps.set(key,fp);
   candidates.delete(key);watchRetry.delete(key);
-  const msg=n?dir+' · '+n+' fichier'+(n>1?'s':''):'Aucun changement à copier';
+  let msg='Aucun changement à copier';
+  if(wiped){
+    msg='Dossier vidé · VPS nettoyé (zéro sauvegarde)';
+  } else if(n && deleted){
+    msg=dir+' · '+n+' copié'+(n>1?'s':'')+' · '+deleted+' supprimé'+(deleted>1?'s':'');
+  } else if(deleted){
+    msg=dir+' · '+deleted+' supprimé'+(deleted>1?'s':'')+(dir==='PC → VPS'?' (zéro sauvegarde VPS)':'');
+  } else if(n){
+    msg=dir+' · '+n+' fichier'+(n>1?'s':'');
+  }
   syncNote(proj,msg+(skipped?' · '+skipped+' exclu(s)':''),skipped?'error':'ok');
 }
-async function sendFolder(proj,path,interactive=false,create=false,fp=null){
+async function sendFolder(proj,path,interactive=false,create=false,fp=null,syncDeletes=null){
   return serialSync(async()=>{
     const version=fp || await stamp(path);
+    const linked=getLinkedFolder(proj);
+    const delFlag=create?false:(syncDeletes===null?(linked?linked.syncDeletes!==false:true):!!syncDeletes);
     syncNote(proj,'Comparaison PC → VPS…','busy');
-    const reply=await invoke('import_local_folder',{folderPath:path,projectId:proj,createIfMissing:create,interactive});
+    const reply=await invoke('import_local_folder',{folderPath:path,projectId:proj,createIfMissing:create,interactive,syncDeletes:delFlag});
     const id=reply.project_id||proj,key=stampKey(id,path);
-    if(reply.empty_folder && !create){
+    const delN=reply.deleted_count||0,wiped=!!reply.wiped_clean;
+    if(reply.empty_folder && !create && !delN && !wiped){
       if(version.file_count>0)throw Error('Aucun fichier transférable. Projet VPS préservé.');
       syncNote(id,'Dossier vide · VPS préservé','idle');
       stamps.set(key,version);
-    }else syncResult(id,key,version,reply.imported_count,reply.local_skipped_count,'PC → VPS');
+    }else syncResult(id,key,version,reply.imported_count||0,reply.local_skipped_count||0,'PC → VPS',delN,wiped);
+    if(wiped || delN>0){
+      clearStalePreview(id);
+    }
     return reply;
   });
 }
@@ -2704,6 +2742,7 @@ async function syncActiveProjectToLocal(silent,targetProj){
   const manualSelection=!silent && !byId('project-modal').classList.contains('hidden') && selectedLocalFolder?.path;
   const path=manualSelection||linked?.path;
   if(!path || (silent && linked?.autoSync===false) || (!silent && views.dev.busy))return;
+  const delFlag=silent?(linked?linked.syncDeletes!==false:true):(byId('chk-sync-deletes')?.checked!==false);
   try{
     await serialSync(async()=>{
       syncNote(proj,'Comparaison VPS → PC…','busy');
@@ -2711,10 +2750,10 @@ async function syncActiveProjectToLocal(silent,targetProj){
       const before=await stamp(path);
       if(silent && stamps.has(key) && stamps.get(key).fingerprint!==before.fingerprint)
         throw Error('Modifications sur le PC pendant la mission. Compare les copies dans Projets.');
-      const r=await invoke('sync_project_to_local_folder',{projectId:proj,folderPath:path,interactive:!silent});
+      const r=await invoke('sync_project_to_local_folder',{projectId:proj,folderPath:path,interactive:!silent,syncDeletes:delFlag});
       const fp=await stamp(path);
-      if(!silent && manualSelection)saveLinkedFolder(proj,path,byId('chk-auto-sync').checked);
-      syncResult(proj,key,fp,r.written_count,r.skipped_count,'VPS → PC');
+      if(!silent && manualSelection)saveLinkedFolder(proj,path,byId('chk-auto-sync').checked,byId('chk-sync-deletes')?.checked!==false);
+      syncResult(proj,key,fp,r.written_count||0,r.skipped_count||0,'VPS → PC',r.deleted_count||0,false);
     });
   }catch(err){
     syncNote(proj,String(err),'error');
@@ -2726,10 +2765,13 @@ async function importSelectedFolderToVps(){
   const path=selectedLocalFolder?.path || getLinkedFolder(curProj())?.path;
   if(!path)return;
   const proj=curProj();
+  const delFlag=byId('chk-sync-deletes')?.checked!==false;
   try{
-    const reply=await sendFolder(proj,path,true,false);
-    saveLinkedFolder(proj,path,byId('chk-auto-sync').checked);
-    if(reply.imported_count && proj===curProj())await Promise.allSettled([loadTree(),loadActivity()]);
+    const reply=await sendFolder(proj,path,true,false,null,delFlag);
+    saveLinkedFolder(proj,path,byId('chk-auto-sync').checked,delFlag);
+    if((reply.imported_count || reply.deleted_count || reply.wiped_clean) && proj===curProj()){
+      await Promise.allSettled([loadTree(),loadActivity(),...(reply.wiped_clean?[loadThreads(),loadMissions()]:[])]);
+    }
   }catch(err){syncNote(proj,String(err),'error')}
 }
 async function pollLinkedPcFolderMirror(){
@@ -2739,23 +2781,24 @@ async function pollLinkedPcFolderMirror(){
   if(!linked?.path || linked.autoSync===false)return;
   const key=stampKey(proj,linked.path);
   if(Date.now()<(watchRetry.get(key)||0))return;
+  const delFlag=linked.syncDeletes!==false;
   watchRunning=true;
   try{
     const fp=await stamp(linked.path);
     if(proj!==curProj() || views.dev.busy || syncInFlight || getLinkedFolder(proj)?.path!==linked.path || getLinkedFolder(proj)?.autoSync===false)return;
     const prev=stamps.get(key);
     if(!prev){stamps.set(key,fp);syncNote(proj,'Dossier lié · suivi actif','idle');return}
-    if(!fp.file_count){candidates.delete(key);syncNote(proj,'Dossier vide · VPS préservé','idle');return}
+    if(!fp.file_count && !delFlag){candidates.delete(key);syncNote(proj,'Dossier vide · VPS préservé','idle');return}
     if(fp.fingerprint===prev.fingerprint){
       if(candidates.has(key)||watchRetry.has(key))syncNote(proj,'Dossier lié · suivi actif','idle');
       candidates.delete(key);watchRetry.delete(key);return
     }
-    // Observe the same version twice before copying, never transfer during a save.
+    // Observe the same version twice before copying or deleting, never transfer during a save.
     if(candidates.get(key)!==fp.fingerprint){candidates.set(key,fp.fingerprint);syncNote(proj,'Changements détectés…','busy');return}
-    const r=await sendFolder(proj,linked.path,false,false,fp);
-    if(r.imported_count && proj===curProj()){
-      await Promise.allSettled([loadTree(),loadActivity()]);
-      if(proj===curProj() && appMode==='dev' && byId('tab-btn-preview').classList.contains('active'))loadPreview().catch(()=>{});
+    const r=await sendFolder(proj,linked.path,false,false,fp,delFlag);
+    if((r.imported_count || r.deleted_count || r.wiped_clean) && proj===curProj()){
+      await Promise.allSettled([loadTree(),loadActivity(),...(r.wiped_clean?[loadThreads(),loadMissions()]:[])]);
+      if(!r.wiped_clean && proj===curProj() && appMode==='dev' && byId('tab-btn-preview').classList.contains('active'))loadPreview().catch(()=>{});
     }
   }catch(err){
     syncNote(proj,String(err),'error');
@@ -3274,7 +3317,12 @@ document.getElementById('btn-local-sync-top').addEventListener('click', () => sy
 document.getElementById('chk-auto-sync').addEventListener('change', () => {
   const linked = getLinkedFolder(curProj());
   const folderPath = selectedLocalFolder?.path || linked?.path;
-  if(folderPath){saveLinkedFolder(curProj(),folderPath,byId('chk-auto-sync').checked);showLinkState()}
+  if(folderPath){saveLinkedFolder(curProj(),folderPath,byId('chk-auto-sync').checked,byId('chk-sync-deletes')?.checked!==false);showLinkState()}
+});
+document.getElementById('chk-sync-deletes').addEventListener('change', () => {
+  const linked = getLinkedFolder(curProj());
+  const folderPath = selectedLocalFolder?.path || linked?.path;
+  if(folderPath){saveLinkedFolder(curProj(),folderPath,byId('chk-auto-sync').checked,byId('chk-sync-deletes').checked);showLinkState()}
 });
 document.getElementById('project-modal').addEventListener('click', ev => { if(ev.target === ev.currentTarget) ev.currentTarget.classList.add('hidden'); });
 document.getElementById('import-files-input').addEventListener('change', handleLocalImport);

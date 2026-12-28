@@ -16,7 +16,7 @@ const path=require("node:path");
       window.__TAURI__={event:{listen:(name,fn)=>state.handlers[name]=fn},core:{invoke:async(name,p)=>{
         state.calls.push(name);
         switch(name){
-          case 'get_app_version':return '1.5.0';
+          case 'get_app_version':return '1.5.1';
           case 'load_saved_connection':return {};
           case 'api_activity':return {events:state.events||[]};
           case 'api_list_missions':return {missions:[{job_id:'t1',project_id:'atelier',objective:'Valider les tests',status:'completed',result:'⚠ Validation incomplète · FAIL'}]};
@@ -26,12 +26,15 @@ const path=require("node:path");
           case 'fingerprint_local_folder':return {...state.fp};
           case 'sync_project_to_local_folder':
             if(p.pruneLocal)throw Error('prune');
-            state.pulled++; return {written_count:1};
+            state.pulled++; state.lastPull=p; return {written_count:1,deleted_count:0};
           case 'import_local_folder':
             if(p.prune)throw Error('prune');
-            state.pushed++;
+            state.pushed++; state.lastPush=p;
             if(state.fail)throw Error('Conflit · projet');
-            return {imported_count:1,project_id:p.projectId};
+            if(state.fp.file_count===0 && p.syncDeletes){
+              return {imported_count:0,deleted_count:2,wiped_clean:true,project_id:p.projectId};
+            }
+            return {imported_count:1,deleted_count:0,project_id:p.projectId};
           case 'api_project_preview':return {entry:p.entry,bytes:64,bundled_html:'<p>Preview</p>'};
           case 'serve_nova_preview':
             if(p.entry==='slow.html') return new Promise(resolve=>state.finish=()=>resolve({url:'http://127.0.0.1:1/old',ok:true}));
@@ -46,7 +49,7 @@ const path=require("node:path");
       await refreshAll();
       await onProjectChanged();
       byId('conn-dot').className='dot ok';
-      saveLinkedFolder('atelier','C:/Exemple/atelier',true);
+      saveLinkedFolder('atelier','C:/Exemple/atelier',true,false);
       showLinkState();
     });
     await page.waitForFunction(()=>document.querySelector('.welcome-head')?.innerText.includes('atelier'));
@@ -107,6 +110,23 @@ const path=require("node:path");
     await page.evaluate(()=>state.fail=false);
     assert.deepEqual(await poll(),[2,0]);
     assert.deepEqual(await poll(),[2,0]);
+    // Now enable opt-in 3-way delete propagation: 2-tick stable empty folder triggers zero-trace VPS wipe & clears stale Preview!
+    await page.evaluate(async()=>{
+      saveLinkedFolder('atelier','C:/Exemple/atelier',true,true);
+      await loadPreview('index.html');
+    });
+    assert.ok(await page.evaluate(()=>lastPreviewBundle && lastPreviewBundle.entry==='index.html'));
+    assert.deepEqual(await poll({exists:false}),[2,0]);
+    assert.match(await page.innerText('#sb-sync'),/inaccessible/);
+    assert.deepEqual(await poll({exists:true,file_count:0,fingerprint:'0:empty'}),[2,0]);
+    assert.deepEqual(await poll({exists:true,file_count:0,fingerprint:'0:empty'}),[3,0]);
+    assert.equal(await page.evaluate(()=>state.lastPush.syncDeletes),true);
+    assert.match(await page.innerText('#sb-sync'),/VPS nettoyé/);
+    assert.equal(await page.evaluate(()=>lastPreviewBundle),null);
+    assert.equal(await page.evaluate(()=>byId('preview-frame').srcdoc),'');
+    // Restore files for mission flow checks below
+    assert.deepEqual(await poll({exists:true,file_count:2,fingerprint:'b2'}),[3,0]);
+    assert.deepEqual(await poll({exists:true,file_count:2,fingerprint:'b2'}),[4,0]);
     const send=async txt=>{
       await page.fill('#prompt-in',txt);
       await page.press('#prompt-in','Enter');
@@ -119,16 +139,16 @@ const path=require("node:path");
       return [state.pushed,state.pulled];
     },message);
     await send('/recette jeu mobile');
-    assert.deepEqual(await finish('Plan de tests'),[2,0]);
+    assert.deepEqual(await finish('Plan de tests'),[4,0]);
     await send('Vérifie les tests');
     await page.evaluate(()=>receiveMission({job_id:'dev',event:{type:'preview_ready',status:'running'}}));
-    assert.deepEqual(await finish('⚠ Validation incomplète · FAIL'),[3,0]);
+    assert.deepEqual(await finish('⚠ Validation incomplète · FAIL'),[5,0]);
     await send('Modifie');
     await page.evaluate(()=>state.fp.fingerprint='c');
-    assert.deepEqual(await finish('Validé'),[4,0]);
+    assert.deepEqual(await finish('Validé'),[6,0]);
     assert.match(await page.innerText('#sb-sync'),/pendant la mission/);
     await send('Vérifie');
-    assert.deepEqual(await finish('Validé'),[5,1]);
+    assert.deepEqual(await finish('Validé'),[7,1]);
     await page.evaluate(()=>{window.slow=loadPreview('slow.html')});
     await page.waitForFunction(()=>!!state.finish);
     await page.evaluate(async()=>{

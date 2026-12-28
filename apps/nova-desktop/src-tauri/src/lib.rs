@@ -939,24 +939,27 @@ async fn import_local_folder(
     project_id: String,
     create_if_missing: Option<bool>,
     interactive: Option<bool>,
+    sync_deletes: Option<bool>,
 ) -> Result<Value, String> {
-    use sync_guard::{Change,digest};
+    use sync_guard::{Change,DeleteAction,digest};
     let _guard=SYNC_LOCK.lock().await;
     let root=std::fs::canonicalize(folder_path.trim()).map_err(|_|"Dossier PC inaccessible. Projet VPS préservé.")?;
     if !root.is_dir() {return Err("Dossier PC indisponible.".into());}
-    let project=if create_if_missing.unwrap_or(false) {slugify_project_name(&project_id)} else {project_id};
+    let creating=create_if_missing.unwrap_or(false);
+    let project=if creating {slugify_project_name(&project_id)} else {project_id};
     let c=current_client(&state).await?;
     let mut versions=sync_versions(&app,&state,&project,&root).await?;
     let scan_root=root.clone();
     let scan=tokio::task::spawn_blocking(move||scan_local_folder(&scan_root,true)).await.map_err(|e|e.to_string())?;
-    if create_if_missing.unwrap_or(false) {
+    if creating {
         c.create_project(&project,true).await.map_err(|e|e.to_string())?;
     }
     if scan.files.is_empty() && !scan.existing_paths.is_empty(){
         return Err("Aucun fichier compatible avec les limites de transfert. Projet VPS préservé.".into());
     }
-    if scan.files.is_empty() {
-        return Ok(json!({"ok":true,"project_id":project,"empty_folder":true,"local_skipped_count":scan.skipped.len(),"imported_count":0,"deleted_count":0}));
+    let propagate_deletes=sync_deletes==Some(true) && !creating;
+    if scan.files.is_empty() && (!propagate_deletes || !versions.has_baseline()) {
+        return Ok(json!({"ok":true,"project_id":project,"empty_folder":true,"local_skipped_count":scan.skipped.len(),"imported_count":0,"deleted_count":0,"wiped_clean":false}));
     }
     let exported=c.export_project_files(&project).await.map_err(|e|e.to_string())?;
     let files=exported["files"].as_array().ok_or("Inventaire VPS absent. Transfert annulé.")?;
@@ -964,37 +967,70 @@ async fn import_local_folder(
     let mut remote=HashMap::new();
     for item in files {
         let rel=item["path"].as_str().ok_or("Chemin VPS absent")?;
-        if remote.insert(rel.to_lowercase(),(rel,digest(&transfer_bytes(item)?))).is_some(){
+        if remote.insert(rel.to_lowercase(),(rel.to_owned(),digest(&transfer_bytes(item)?))).is_some(){
             return Err(format!("Deux noms incompatibles avec Windows · {rel}"));
         }
     }
+    let local_lower:std::collections::HashSet<String>=scan.existing_paths.iter().map(|p|p.to_lowercase()).collect();
     let mut conflicts=vec![];
     let mut delta=vec![];
+    let mut recorded=vec![];
     for item in scan.files {
         let rel=item["path"].as_str().ok_or("Chemin PC absent")?;
         safe_local_subpath(&root,rel)?;
         let src=digest(&transfer_bytes(&item)?);
         let target=remote.get(&rel.to_lowercase());
-        if target.is_some_and(|(path,_)|*path!=rel){return Err(format!("Majuscules différentes sur le VPS · {rel}"));}
+        if target.is_some_and(|(path,_)|path.as_str()!=rel){return Err(format!("Majuscules différentes sur le VPS · {rel}"));}
         if target.is_none() && partial {return Err(format!("Export VPS incomplet. Impossible de comparer {rel}."));}
         let action=versions.compare(rel,&src,target.map(|(_,v)|v.as_str()));
-        versions.record(rel,src);
+        recorded.push((rel.to_owned(),src));
         if action==Change::Conflict {conflicts.push(rel.to_owned());}
         if action!=Change::Same {delta.push(item);}
     }
+    let mut keep_paths:Vec<String>=scan.existing_paths.clone();
+    let mut to_delete:Vec<String>=vec![];
+    if propagate_deletes && !partial && versions.has_baseline() {
+        for (lower,(orig_rel,remote_hash)) in &remote {
+            if local_lower.contains(lower) {continue;}
+            match versions.compare_delete(orig_rel,remote_hash) {
+                DeleteAction::Keep => keep_paths.push(orig_rel.clone()),
+                DeleteAction::Delete => to_delete.push(orig_rel.clone()),
+                DeleteAction::Conflict => {
+                    conflicts.push(format!("{orig_rel} (supprimé PC / modifié VPS)"));
+                    to_delete.push(orig_rel.clone());
+                }
+            }
+        }
+    }
     resolve_conflicts(&conflicts,interactive==Some(true),&format!("PC → VPS · {project}")).await?;
     let count=delta.len();
-    if count>0 {
+    let prune=!to_delete.is_empty();
+    let mut deleted_count=0u64;
+    let mut wiped_clean=false;
+    let mut vps_backups_purged=false;
+    let mut threads_purged=0u64;
+    if count>0 || prune {
         if !conflicts.is_empty() && c.export_project_files(&project).await.map_err(|e|e.to_string())?!=exported {
             return Err("Le projet a changé pendant la confirmation. Relance la comparaison.".into());
         }
-        let res=c.import_project_files_with_sync(&project,json!(delta),false,&[]).await.map_err(|e|e.to_string())?;
+        let res=c.import_project_files_with_sync(&project,json!(delta),prune,&keep_paths).await.map_err(|e|e.to_string())?;
         if res["imported_count"].as_u64()!=Some(count as u64) {
             return Err("Transfert partiel. Vérifie les fichiers écartés dans le projet et relance la synchronisation.".into());
         }
+        deleted_count=res["deleted_count"].as_u64().unwrap_or(to_delete.len() as u64);
+        wiped_clean=res["wiped_clean"].as_bool().unwrap_or(false);
+        vps_backups_purged=res["vps_backups_purged"].as_bool().unwrap_or(false);
+        threads_purged=res["threads_purged"].as_u64().unwrap_or(0);
+    } else if scan.existing_paths.is_empty() && remote.is_empty() && versions.has_baseline() {
+        versions.clear();
+        versions.save()?;
+        return Ok(json!({"ok":true,"project_id":project,"empty_folder":true,"local_skipped_count":scan.skipped.len(),"imported_count":0,"deleted_count":0,"wiped_clean":false}));
     }
+    for (rel,src) in recorded {versions.record(&rel,src);}
+    for rel in &to_delete {versions.forget(rel);}
+    if wiped_clean {versions.clear();}
     versions.save()?;
-    Ok(json!({"ok":true,"project_id":project,"local_skipped_count":scan.skipped.len(),"imported_count":count,"deleted_count":0}))
+    Ok(json!({"ok":true,"project_id":project,"local_skipped_count":scan.skipped.len(),"imported_count":count,"deleted_count":deleted_count,"wiped_clean":wiped_clean,"vps_backups_purged":vps_backups_purged,"threads_purged":threads_purged}))
 }
 
 #[tauri::command]
@@ -1004,8 +1040,9 @@ async fn sync_project_to_local_folder(
     project_id: String,
     folder_path: String,
     interactive: Option<bool>,
+    sync_deletes: Option<bool>,
 ) -> Result<Value, String> {
-    use sync_guard::{Change,digest};
+    use sync_guard::{Change,DeleteAction,digest};
     let _guard=SYNC_LOCK.lock().await;
     let root=std::fs::canonicalize(folder_path.trim()).map_err(|_|"Dossier PC inaccessible. Transfert suspendu.")?;
     if !root.is_dir(){return Err("Le dossier local cible n’existe pas.".into());}
@@ -1016,6 +1053,7 @@ async fn sync_project_to_local_folder(
     let mut skipped=exported["skipped_count"].as_u64().unwrap_or(0);
     let mut conflicts=vec![];
     let mut delta=vec![];
+    let mut recorded=vec![];
     let mut seen=std::collections::HashSet::new();
     for item in files {
         let rel=item["path"].as_str().ok_or("Chemin VPS absent")?;
@@ -1025,18 +1063,45 @@ async fn sync_project_to_local_folder(
         let src=digest(&raw);
         let old=sync_guard::current(&dest).map_err(|e|format!("{rel} · {e}"))?;
         let action=versions.compare(rel,&src,old.as_deref());
-        versions.record(rel,src);
+        recorded.push((rel.to_owned(),src));
         if action==Change::Conflict {conflicts.push(rel.to_owned());}
         if action!=Change::Same {delta.push((rel,old,raw));}
+    }
+    let mut local_deletes:Vec<(String,String)>=vec![];
+    if sync_deletes==Some(true) && skipped==0 && versions.has_baseline() {
+        let scan_root=root.clone();
+        let local_scan=tokio::task::spawn_blocking(move||scan_local_folder(&scan_root,false)).await.map_err(|e|e.to_string())?;
+        for rel in local_scan.existing_paths {
+            if seen.contains(&rel.to_lowercase()) {continue;}
+            let Ok(dest)=safe_local_subpath(&root,&rel) else {continue;};
+            let Ok(Some(local_hash))=sync_guard::current(&dest) else {continue;};
+            match versions.compare_delete(&rel,&local_hash) {
+                DeleteAction::Keep => {}
+                DeleteAction::Delete => local_deletes.push((rel,local_hash)),
+                DeleteAction::Conflict => {
+                    conflicts.push(format!("{rel} (supprimé VPS / modifié PC)"));
+                    local_deletes.push((rel,local_hash));
+                }
+            }
+        }
     }
     resolve_conflicts(&conflicts,interactive==Some(true),&format!("VPS → PC · {project_id}")).await?;
     for (rel,old,raw) in &delta {
         let dest=safe_local_subpath(&root,rel)?;
         sync_guard::replace(&dest,raw,old.as_deref(),true).map_err(|e|format!("{rel} · {e}"))?;
     }
+    let mut deleted_count=0usize;
+    for (rel,expected) in &local_deletes {
+        let dest=safe_local_subpath(&root,rel)?;
+        if sync_guard::remove_if_unchanged(&root,&dest,expected).map_err(|e|format!("{rel} · {e}"))? {
+            deleted_count+=1;
+        }
+    }
+    for (rel,src) in recorded {versions.record(&rel,src);}
+    for (rel,_) in &local_deletes {versions.forget(rel);}
     versions.save()?;
     Ok(json!({"ok":true,"project_id":project_id,"folder_path":folder_path,
-        "written_count":delta.len(),"deleted_count":0,"skipped_count":skipped}))
+        "written_count":delta.len(),"deleted_count":deleted_count,"skipped_count":skipped}))
 }
 
 #[tauri::command]
