@@ -2182,13 +2182,14 @@ dependencies = [
 
 [[package]]
 name = "nova-desktop"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "keyring",
  "nova-client",
  "rfd",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",

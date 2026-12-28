@@ -1,4 +1,5 @@
 mod ssh_tunnel;
+mod sync_guard;
 
 use keyring::Entry;
 use nova_client::{
@@ -503,7 +504,9 @@ fn is_ignored_local_dir(name: &str) -> bool {
 
 fn is_sensitive_local_name(name: &str) -> bool {
     let low = name.to_ascii_lowercase();
-    low == ".env"
+    matches!(low.as_str(), ".npmrc"|".pypirc"|".netrc"|"id_ecdsa"|"id_dsa"|"connection_profile.json")
+        || low.starts_with(".nova-tmp-")
+        || low == ".env"
         || low.starts_with(".env.")
         || low.ends_with(".key")
         || low.ends_with(".pem")
@@ -616,7 +619,16 @@ fn safe_local_subpath(canon_root: &std::path::Path, rel: &str) -> Result<std::pa
     let mut dest = canon_root.to_path_buf();
     for comp in std::path::Path::new(&cleaned).components() {
         match comp {
-            std::path::Component::Normal(seg) => dest.push(seg),
+            std::path::Component::Normal(seg) => {
+                let part=seg.to_string_lossy();
+                if part.contains(':') || part.ends_with(['.',' ']) || is_ignored_local_dir(&part) || is_sensitive_local_name(&part) {
+                    return Err(format!("Chemin réservé · {rel}"));
+                }
+                dest.push(seg);
+                if sync_guard::linked(&dest) {
+                    return Err(format!("Lien de dossier ignoré · {rel}"));
+                }
+            }
             std::path::Component::CurDir => {}
             _ => return Err(format!("Chemin non autorisé: {rel}")),
         }
@@ -654,7 +666,7 @@ fn scan_local_folder(root: &std::path::Path, mirror_mode: bool) -> LocalFolderSc
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
             let Ok(ft) = entry.file_type() else { continue };
-            if ft.is_symlink() {
+            if ft.is_symlink() || sync_guard::linked(&path) {
                 continue;
             }
             if ft.is_dir() {
@@ -672,7 +684,7 @@ fn scan_local_folder(root: &std::path::Path, mirror_mode: bool) -> LocalFolderSc
                 skipped.push(json!({"path": rel, "reason": "fichier sensible bloqué"}));
                 continue;
             }
-            // Record every existing non-sensitive PC file so prune NEVER deletes files still present locally
+            // Distinguish an empty directory from a directory with only unsupported files.
             existing_paths.push(rel.clone());
             let Ok(meta) = entry.metadata() else { continue };
             let sz = meta.len() as usize;
@@ -798,7 +810,8 @@ async fn pick_local_folder() -> Result<Value, String> {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "projet-nova".to_string());
     let suggested = slugify_project_name(&name);
-    let scan = scan_local_folder(&path, true);
+    let to_read=path.clone();
+    let scan=tokio::task::spawn_blocking(move||scan_local_folder(&to_read,true)).await.map_err(|e|e.to_string())?;
     let files = scan.files;
     let skipped = scan.skipped;
     Ok(json!({
@@ -812,7 +825,11 @@ async fn pick_local_folder() -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn fingerprint_local_folder(folder_path: String) -> Result<Value, String> {
+async fn fingerprint_local_folder(folder_path: String) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || local_stamp(folder_path)).await.map_err(|e| e.to_string())?
+}
+
+fn local_stamp(folder_path: String) -> Result<Value, String> {
     let root = std::path::PathBuf::from(folder_path.trim());
     if !root.is_dir() {
         return Ok(json!({"exists": false, "file_count": 0, "fingerprint": "DELETED"}));
@@ -834,10 +851,11 @@ fn fingerprint_local_folder(folder_path: String) -> Result<Value, String> {
             let Ok(ft) = ent.file_type() else {
                 continue;
             };
-            if ft.is_symlink() {
+            if ft.is_symlink() || sync_guard::linked(&p) {
                 continue;
             }
             let name = ent.file_name().to_string_lossy().to_string();
+            if is_sensitive_local_name(&name) { continue; }
             if ft.is_dir() && !is_ignored_local_dir(&name) {
                 stack.push((p, depth + 1));
             } else if ft.is_file() {
@@ -852,7 +870,7 @@ fn fingerprint_local_folder(folder_path: String) -> Result<Value, String> {
                     .as_ref()
                     .and_then(|m| m.modified().ok())
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_secs());
+                    .map_or(0, |d| d.as_nanos());
                 entries.push(format!("{rel}|{len}|{mtime}"));
             }
         }
@@ -876,175 +894,149 @@ fn fingerprint_local_folder(folder_path: String) -> Result<Value, String> {
     }))
 }
 
+static SYNC_LOCK: Mutex<()> = Mutex::const_new(());
+
+fn transfer_bytes(item:&Value)->Result<Vec<u8>,String>{
+    let data=item["content"].as_str().ok_or("Contenu manquant")?;
+    match item["encoding"].as_str(){
+        Some("base64")=>base64_decode_bytes(data),
+        Some("utf8")=>Ok(data.as_bytes().to_vec()),
+        _=>Err("Format de transfert inconnu".into())
+    }
+}
+
+async fn sync_versions(app:&AppHandle,state:&State<'_,DesktopState>,project:&str,root:&std::path::Path)
+    ->Result<sync_guard::Versions,String>{
+    let dir=app.path().app_local_data_dir().map_err(|e|e.to_string())?.join("file-versions");
+    let profile=state.profile.lock().await;
+    sync_guard::Versions::load(dir,&format!("{}\n{}\n{}\n{}\n{}\n{}",profile.mode,profile.base_url,profile.ssh_host,profile.ssh_port,project,root.display()))
+}
+
+async fn resolve_conflicts(conflicts:&[String],interactive:bool,direction:&str)->Result<(),String>{
+    if conflicts.is_empty(){return Ok(());}
+    let sample=conflicts.iter().take(4).cloned().collect::<Vec<_>>().join(", ");
+    let error=format!("Conflit · {} fichier(s) · {sample}. Ouvre Projets et choisis le sens de copie.",conflicts.len());
+    if interactive {
+        let message=format!("{direction}\nDeux versions différentes ou un fichier retiré.\n{}\nRemplacer ces fichiers dans la destination ? Les autres fichiers sont conservés.",conflicts.join("\n"));
+        let answer=rfd::AsyncMessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title("Nova · Résoudre les conflits")
+            .set_description(message)
+            .set_buttons(rfd::MessageButtons::OkCancelCustom("Remplacer".into(),"Annuler".into()))
+            .show().await;
+        if answer==rfd::MessageDialogResult::Custom("Remplacer".into()) || answer==rfd::MessageDialogResult::Ok {
+            return Ok(());
+        }
+    }
+    Err(error)
+}
+
 #[tauri::command]
 async fn import_local_folder(
+    app:AppHandle,
     state: State<'_, DesktopState>,
     folder_path: String,
     project_id: String,
     create_if_missing: Option<bool>,
-    prune: Option<bool>,
+    interactive: Option<bool>,
 ) -> Result<Value, String> {
-    let root = std::path::PathBuf::from(folder_path.trim());
-    let clean_proj = slugify_project_name(&project_id);
-    let do_prune = prune.unwrap_or(true);
-    let c = current_client(&state).await?;
-    if !root.is_dir() {
-        if do_prune {
-            // Linked PC folder was deleted -> zero-trace purge on VPS!
-            let _ = c.delete_project(&clean_proj).await;
-            return Ok(json!({
-                "ok": true,
-                "project_id": clean_proj,
-                "folder_deleted": true,
-                "vps_purged": true,
-                "imported_count": 0,
-                "deleted_count": 0
-            }));
+    use sync_guard::{Change,digest};
+    let _guard=SYNC_LOCK.lock().await;
+    let root=std::fs::canonicalize(folder_path.trim()).map_err(|_|"Dossier PC inaccessible. Projet VPS préservé.")?;
+    if !root.is_dir() {return Err("Dossier PC indisponible.".into());}
+    let project=if create_if_missing.unwrap_or(false) {slugify_project_name(&project_id)} else {project_id};
+    let c=current_client(&state).await?;
+    let mut versions=sync_versions(&app,&state,&project,&root).await?;
+    let scan_root=root.clone();
+    let scan=tokio::task::spawn_blocking(move||scan_local_folder(&scan_root,true)).await.map_err(|e|e.to_string())?;
+    if create_if_missing.unwrap_or(false) {
+        c.create_project(&project,true).await.map_err(|e|e.to_string())?;
+    }
+    if scan.files.is_empty() && !scan.existing_paths.is_empty(){
+        return Err("Aucun fichier compatible avec les limites de transfert. Projet VPS préservé.".into());
+    }
+    if scan.files.is_empty() {
+        return Ok(json!({"ok":true,"project_id":project,"empty_folder":true,"local_skipped_count":scan.skipped.len(),"imported_count":0,"deleted_count":0}));
+    }
+    let exported=c.export_project_files(&project).await.map_err(|e|e.to_string())?;
+    let files=exported["files"].as_array().ok_or("Inventaire VPS absent. Transfert annulé.")?;
+    let partial=exported["skipped_count"].as_u64().unwrap_or(1)>0;
+    let mut remote=HashMap::new();
+    for item in files {
+        let rel=item["path"].as_str().ok_or("Chemin VPS absent")?;
+        if remote.insert(rel.to_lowercase(),(rel,digest(&transfer_bytes(item)?))).is_some(){
+            return Err(format!("Deux noms incompatibles avec Windows · {rel}"));
         }
-        return Err("Le dossier sélectionné n'existe pas ou n'est pas accessible.".into());
     }
-    if create_if_missing.unwrap_or(true) {
-        c.create_project(&clean_proj, true)
-            .await
-            .map_err(|e| format!("Création projet échouée: {e}"))?;
+    let mut conflicts=vec![];
+    let mut delta=vec![];
+    for item in scan.files {
+        let rel=item["path"].as_str().ok_or("Chemin PC absent")?;
+        safe_local_subpath(&root,rel)?;
+        let src=digest(&transfer_bytes(&item)?);
+        let target=remote.get(&rel.to_lowercase());
+        if target.is_some_and(|(path,_)|*path!=rel){return Err(format!("Majuscules différentes sur le VPS · {rel}"));}
+        if target.is_none() && partial {return Err(format!("Export VPS incomplet. Impossible de comparer {rel}."));}
+        let action=versions.compare(rel,&src,target.map(|(_,v)|v.as_str()));
+        versions.record(rel,src);
+        if action==Change::Conflict {conflicts.push(rel.to_owned());}
+        if action!=Change::Same {delta.push(item);}
     }
-    let scan = scan_local_folder(&root, do_prune);
-    let files = scan.files;
-    let local_skipped = scan.skipped;
-    let existing_paths = scan.existing_paths;
-    let empty_folder = files.is_empty() && existing_paths.is_empty();
-    if empty_folder && !do_prune {
-        return Ok(json!({
-            "ok": true,
-            "project_id": clean_proj,
-            "imported_count": 0,
-            "deleted_count": 0,
-            "empty_folder": true,
-            "skipped": local_skipped
-        }));
+    resolve_conflicts(&conflicts,interactive==Some(true),&format!("PC → VPS · {project}")).await?;
+    let count=delta.len();
+    if count>0 {
+        if !conflicts.is_empty() && c.export_project_files(&project).await.map_err(|e|e.to_string())?!=exported {
+            return Err("Le projet a changé pendant la confirmation. Relance la comparaison.".into());
+        }
+        let res=c.import_project_files_with_sync(&project,json!(delta),false,&[]).await.map_err(|e|e.to_string())?;
+        if res["imported_count"].as_u64()!=Some(count as u64) {
+            return Err("Transfert partiel. Vérifie les fichiers écartés dans le projet et relance la synchronisation.".into());
+        }
     }
-    let mut res = c
-        .import_project_files_with_sync(&clean_proj, json!(files), do_prune, &existing_paths)
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Some(obj) = res.as_object_mut() {
-        obj.insert("project_id".into(), json!(clean_proj));
-        obj.insert("empty_folder".into(), json!(empty_folder));
-        obj.insert("local_skipped_count".into(), json!(local_skipped.len()));
-    }
-    Ok(res)
+    versions.save()?;
+    Ok(json!({"ok":true,"project_id":project,"local_skipped_count":scan.skipped.len(),"imported_count":count,"deleted_count":0}))
 }
 
 #[tauri::command]
 async fn sync_project_to_local_folder(
+    app:AppHandle,
     state: State<'_, DesktopState>,
     project_id: String,
     folder_path: String,
-    prune_local: Option<bool>,
+    interactive: Option<bool>,
 ) -> Result<Value, String> {
-    let root = std::path::PathBuf::from(folder_path.trim());
-    if !root.is_dir() {
-        return Err("Le dossier local cible n'existe pas.".into());
+    use sync_guard::{Change,digest};
+    let _guard=SYNC_LOCK.lock().await;
+    let root=std::fs::canonicalize(folder_path.trim()).map_err(|_|"Dossier PC inaccessible. Transfert suspendu.")?;
+    if !root.is_dir(){return Err("Le dossier local cible n’existe pas.".into());}
+    let mut versions=sync_versions(&app,&state,&project_id,&root).await?;
+    let c=current_client(&state).await?;
+    let exported=c.export_project_files(&project_id).await.map_err(|e|e.to_string())?;
+    let files=exported["files"].as_array().ok_or("Export VPS incomplet.")?;
+    let mut skipped=exported["skipped_count"].as_u64().unwrap_or(0);
+    let mut conflicts=vec![];
+    let mut delta=vec![];
+    let mut seen=std::collections::HashSet::new();
+    for item in files {
+        let rel=item["path"].as_str().ok_or("Chemin VPS absent")?;
+        if !seen.insert(rel.to_lowercase()){return Err(format!("Deux noms incompatibles avec Windows · {rel}"));}
+        let Ok(dest)=safe_local_subpath(&root,rel) else {skipped+=1; continue;};
+        let raw=transfer_bytes(item)?;
+        let src=digest(&raw);
+        let old=sync_guard::current(&dest).map_err(|e|format!("{rel} · {e}"))?;
+        let action=versions.compare(rel,&src,old.as_deref());
+        versions.record(rel,src);
+        if action==Change::Conflict {conflicts.push(rel.to_owned());}
+        if action!=Change::Same {delta.push((rel,old,raw));}
     }
-    let canon_root = std::fs::canonicalize(&root).map_err(|e| e.to_string())?;
-    let c = current_client(&state).await?;
-    let exported = c
-        .export_project_files(&project_id)
-        .await
-        .map_err(|e| e.to_string())?;
-    let items = exported
-        .get("files")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-
-    let mut written_files: Vec<String> = Vec::new();
-    let mut remote_set: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut skipped_local = 0usize;
-    for item in items {
-        let Some(rel) = item.get("path").and_then(|v| v.as_str()) else {
-            skipped_local += 1;
-            continue;
-        };
-        let enc = item.get("encoding").and_then(|v| v.as_str()).unwrap_or("utf8");
-        let Some(content) = item.get("content").and_then(|v| v.as_str()) else {
-            skipped_local += 1;
-            continue;
-        };
-        let Ok(dest) = safe_local_subpath(&canon_root, rel) else {
-            skipped_local += 1;
-            continue;
-        };
-        if dest.is_symlink() {
-            skipped_local += 1;
-            continue;
-        }
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let bytes = if enc.eq_ignore_ascii_case("base64") {
-            base64_decode_bytes(content)?
-        } else {
-            content.as_bytes().to_vec()
-        };
-        std::fs::write(&dest, bytes).map_err(|e| format!("Écriture {rel} impossible: {e}"))?;
-        let norm_rel = rel.trim().replace('\\', "/");
-        remote_set.insert(norm_rel.clone());
-        written_files.push(norm_rel);
+    resolve_conflicts(&conflicts,interactive==Some(true),&format!("VPS → PC · {project_id}")).await?;
+    for (rel,old,raw) in &delta {
+        let dest=safe_local_subpath(&root,rel)?;
+        sync_guard::replace(&dest,raw,old.as_deref(),true).map_err(|e|format!("{rel} · {e}"))?;
     }
-
-    let mut deleted_files: Vec<String> = Vec::new();
-    if prune_local.unwrap_or(true) {
-        let mut stack = vec![(canon_root.clone(), 0usize)];
-        let mut dirs_to_check = Vec::new();
-        while let Some((dir, depth)) = stack.pop() {
-            if depth > 6 {
-                continue;
-            }
-            let Ok(rd) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in rd.flatten() {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().to_string();
-                let Ok(ft) = entry.file_type() else { continue };
-                if ft.is_symlink() {
-                    continue;
-                }
-                if ft.is_dir() {
-                    if !is_ignored_local_dir(&name) {
-                        dirs_to_check.push(path.clone());
-                        stack.push((path, depth + 1));
-                    }
-                    continue;
-                }
-                if !ft.is_file() || is_sensitive_local_name(&name) {
-                    continue;
-                }
-                let Ok(rel_p) = path.strip_prefix(&canon_root) else { continue };
-                let rel = rel_p.to_string_lossy().replace('\\', "/");
-                if !remote_set.contains(&rel) && std::fs::remove_file(&path).is_ok() {
-                    deleted_files.push(rel);
-                }
-            }
-        }
-        // Prune empty subfolders bottom-up
-        dirs_to_check.sort_by_key(|b| std::cmp::Reverse(b.components().count()));
-        for d in dirs_to_check {
-            let _ = std::fs::remove_dir(&d);
-        }
-    }
-
-    Ok(json!({
-        "ok": true,
-        "project_id": project_id,
-        "folder_path": root.to_string_lossy().to_string(),
-        "written_count": written_files.len(),
-        "written_files": written_files,
-        "deleted_count": deleted_files.len(),
-        "deleted_files": deleted_files,
-        "skipped_count": skipped_local + exported.get("skipped_count").and_then(|v| v.as_u64()).unwrap_or(0) as usize
-    }))
+    versions.save()?;
+    Ok(json!({"ok":true,"project_id":project_id,"folder_path":folder_path,
+        "written_count":delta.len(),"deleted_count":0,"skipped_count":skipped}))
 }
 
 #[tauri::command]

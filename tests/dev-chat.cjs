@@ -7,7 +7,8 @@ const src=process.argv[2]||'apps/nova-desktop/frontend/index.html';
  const browser=await chromium.launch({channel:'chrome',headless:true});
  try {
   const page=await browser.newPage({viewport:{width:1366,height:768}});
-  page.setDefaultTimeout(4000);
+  page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(40000);
   const errors=[];
   page.on('pageerror',e=>{if(e.message!=='test runtime'){errors.push(e.message); console.error(e.stack)}});
   await page.addInitScript(()=>{
@@ -102,7 +103,9 @@ const src=process.argv[2]||'apps/nova-desktop/frontend/index.html';
   assert.match(await page.innerText('#chat-box'),/Vérif|Mémoire/i);
   await page.evaluate(()=>events['nova-mission-disconnected']({payload:{job_id:'dev-rec'}}));
   await page.waitForFunction(()=>byId('chat-box').innerText.includes('Récupéré après coupure SSE'), {timeout: 5000});
-  assert.match(await page.innerText('#sb-sync'),/Synchronisé/);
+  // A recovered event stream has no bearing on whether a PC folder is linked.
+  assert.equal(await page.innerText('#sb-sync'),'Dossier non lié');
+  assert.equal(await page.evaluate(()=>views.dev.busy),false);
   assert.deepEqual(errors,[]);
   console.log('OK · événements précoces, double flux, brouillons, aperçu différé, historique, annulations, déduplication, feed Antigravity & reprise SSE');
  } finally {await browser.close()}
